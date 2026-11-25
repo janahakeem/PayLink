@@ -1,0 +1,52 @@
+@startuml
+title PayLink - Refund a Failed Payment
+
+participant "Biller System" as Biller
+participant "PayLink System" as System
+participant Payment
+participant Wallet
+participant LedgerEntry
+participant AuditRecord
+participant PaymentStateChange
+participant Notification
+actor Customer
+
+Biller -> System : Send payment failure confirmation
+
+System -> Payment : transitionTo(FAILED, reasonCode)
+activate Payment
+Payment -> PaymentStateChange : Record FAILED transition
+PaymentStateChange --> Payment : Saved
+Payment --> System : Status updated to FAILED
+deactivate Payment
+
+System -> Wallet : release(payment.totalAmount, payment)
+activate Wallet
+
+Wallet -> LedgerEntry : Create RELEASE entry\nHELD / DEBIT / 352.50 EGP
+LedgerEntry -> AuditRecord : Create audit record
+AuditRecord --> LedgerEntry : Saved
+LedgerEntry --> Wallet : Entry saved
+
+Wallet -> LedgerEntry : Create RELEASE entry\nAVAILABLE / CREDIT / 352.50 EGP
+LedgerEntry -> AuditRecord : Create audit record
+AuditRecord --> LedgerEntry : Saved
+LedgerEntry --> Wallet : Entry saved
+
+Wallet --> System : Release successful
+deactivate Wallet
+
+System -> Payment : transitionTo(REFUNDED, reasonCode)
+activate Payment
+Payment -> PaymentStateChange : Record REFUNDED transition
+PaymentStateChange --> Payment : Saved
+Payment --> System : Status updated to REFUNDED
+deactivate Payment
+
+System -> Notification : Create SMS notification
+System -> Notification : Create PUSH notification
+
+Notification -> Customer : Send SMS: 352.50 EGP returned
+Notification -> Customer : Send PUSH: Payment refunded
+
+@enduml
