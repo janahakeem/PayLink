@@ -1,0 +1,69 @@
+@startuml
+title PayLink - Pay a Bill
+
+actor Customer
+participant PaymentProcessingService
+participant FraudChecker
+participant Payment
+participant Wallet
+participant BillerIntegration
+participant AuditRecord
+participant Notification
+
+Customer -> PaymentProcessingService : requestInquiry(offering, fields)
+PaymentProcessingService -> BillerIntegration : inquire(meterOrReference)
+BillerIntegration --> PaymentProcessingService : amountDue
+PaymentProcessingService -> PaymentProcessingService : FeeRule.calculateFee(amountDue, paidAt)
+PaymentProcessingService -> PaymentProcessingService : BillInquiry.calculateTotal()
+PaymentProcessingService --> Customer : amountDue, serviceFee, total
+
+Customer -> PaymentProcessingService : initiatePayment(inquiry, idempotencyKey)
+PaymentProcessingService -> Payment : matchesIdempotencyKey(idempotencyKey)
+Payment --> PaymentProcessingService : result
+
+PaymentProcessingService -> FraudChecker : check(customer, totalAmount)
+FraudChecker --> PaymentProcessingService : checks result
+
+alt [checks fail or insufficient funds]
+
+    PaymentProcessingService -> Payment : transitionTo(REJECTED, reasonCode)
+    PaymentProcessingService -> AuditRecord : Create rejection record
+    PaymentProcessingService -> Notification : Notify Failed
+    Notification --> Customer : Rejected + reason
+
+else [checks pass]
+
+    PaymentProcessingService -> Wallet : hold(totalAmount, payment)
+    Wallet --> PaymentProcessingService : FundsHeld
+
+    PaymentProcessingService -> Payment : transitionTo(FUNDS_HELD, reasonCode)
+    PaymentProcessingService -> BillerIntegration : pay(reference, totalAmount)
+
+    alt [biller confirms]
+
+        BillerIntegration --> PaymentProcessingService : paid
+        PaymentProcessingService -> Payment : transitionTo(COMPLETED, reasonCode)
+        PaymentProcessingService -> Wallet : capture(totalAmount, payment)
+        PaymentProcessingService -> AuditRecord : Create completion record
+        PaymentProcessingService -> Notification : Notify Completed
+
+    else [biller refuses]
+
+        BillerIntegration --> PaymentProcessingService : refused
+        PaymentProcessingService -> Payment : transitionTo(FAILED, reasonCode)
+        PaymentProcessingService -> Wallet : release(totalAmount, payment)
+        PaymentProcessingService -> AuditRecord : Create failure record
+        PaymentProcessingService -> Notification : Notify Failed
+
+    else [no answer in 10 seconds]
+
+        PaymentProcessingService -> Payment : transitionTo(UNKNOWN, reasonCode)
+        PaymentProcessingService -> AuditRecord : Create timeout record
+        PaymentProcessingService -> Notification : Notify processing
+
+    end
+end
+
+PaymentProcessingService --> Customer : result
+
+@enduml

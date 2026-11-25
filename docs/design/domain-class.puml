@@ -1,0 +1,466 @@
+@startuml
+title PayLink Domain Class Diagram
+
+skinparam classAttributeIconSize 0
+
+' ===== Enumerations =====
+enum VerificationLevel {
+  BASIC
+  VERIFIED
+}
+
+enum PaymentStatus {
+  INITIATED
+  REJECTED
+  FUNDS_HELD
+  SENT_TO_BILLER
+  COMPLETED
+  FAILED
+  UNKNOWN
+  REFUNDED
+}
+
+enum LedgerEntryType {
+  WALLET_TOP_UP
+  HOLD
+  CHARGE
+  RELEASE
+  REFUND
+  FEE
+  COMMISSION
+}
+
+enum BalanceKind {
+  AVAILABLE
+  HELD
+}
+
+enum EntryDirection {
+  CREDIT
+  DEBIT
+}
+
+enum StaffRole {
+  ADMINISTRATOR
+  SUPPORT_EMPLOYEE
+}
+
+enum BlockType {
+  MANUAL
+  VELOCITY
+}
+
+enum BillerStatus {
+  ACTIVE
+  UNAVAILABLE
+}
+
+enum FeeType {
+  FIXED
+  PERCENTAGE
+  TIERED
+  PROMOTION
+}
+
+enum NotificationChannel {
+  SMS
+  EMAIL
+  PUSH
+}
+
+enum DeliveryStatus {
+  PENDING
+  DELIVERED
+  UNDELIVERED
+}
+
+enum RequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum SettlementFileStatus {
+  VALID
+  FLAGGED
+}
+
+enum DifferenceType {
+  MISMATCH
+  UNMATCHED_BILLER_RECORD
+}
+
+enum CallbackOutcome {
+  SUCCESS
+  FAILURE
+  DUPLICATE
+  CONFLICTING
+  REJECTED_UNAUTHENTICATED
+}
+
+' ===== Accounts and access =====
+abstract class Account {
+  +accountId : String
+  +fullName : String
+  +phoneNumber : String
+  +nationalId : String
+  +verificationLevel : VerificationLevel
+  +createdAt : Timestamp
+  +isBlocked(at : Timestamp) : Boolean
+  +dailyLimit(config : ConfigurationVersion) : Decimal
+}
+
+class Customer {
+  +requestVerificationUpgrade() : VerificationRequest
+  +requestInquiry(offering : BillerOffering, fields : RequiredInputField[]) : BillInquiry
+  +initiatePayment(inquiry : BillInquiry, idempotencyKey : String) : Payment
+  +requestRefund(payment : Payment, reason : String) : RefundRequest
+}
+
+class Agent {
+  +payOnBehalf(customer : Customer, inquiry : BillInquiry, idempotencyKey : String) : Payment
+}
+
+Account <|-- Customer
+Account <|-- Agent
+
+note right of Customer
+  The user is already authenticated
+  before any payment step (precondition).
+  No login class is modelled.
+end note
+
+class PlatformAccount {
+  +platformAccountId : String
+  +name : String
+  +recordFeeIncome(amount : Decimal, payment : Payment) : LedgerEntry
+}
+
+note right of PlatformAccount
+  Holds PayLink's own fee income
+  (US-16, §2.2 step 7).
+end note
+
+class Staff {
+  +staffId : String
+  +fullName : String
+  +role : StaffRole
+  +approveVerification(request : VerificationRequest) : void
+  +blockAccount(account : Account, reasonCode : String) : Block
+  +unblockAccount(block : Block, reasonCode : String) : void
+  +decideRefund(request : RefundRequest, approve : Boolean, reasonCode : String) : void
+  +searchPaymentByReference(reference : String) : Payment
+}
+
+note right of Staff
+  Administrators and support employees
+  may both block and unblock accounts.
+end note
+
+class Block {
+  +blockId : String
+  +type : BlockType
+  +reasonCode : String
+  +startedAt : Timestamp
+  +endsAt : Timestamp
+  +removedAt : Timestamp
+  +isActiveAt(at : Timestamp) : Boolean
+  +remove(reasonCode : String) : void
+}
+
+class VerificationRequest {
+  +requestId : String
+  +status : RequestStatus
+  +submittedAt : Timestamp
+  +decidedAt : Timestamp
+  +rejectionReason : String
+  +approve() : void
+  +reject(reason : String) : void
+}
+
+' ===== Wallet and ledger =====
+class Wallet {
+  +walletId : String
+  +currency : String
+  +availableBalance() : Decimal
+  +heldBalance() : Decimal
+  +hold(amount : Decimal, payment : Payment) : LedgerEntry
+  +capture(amount : Decimal, payment : Payment) : LedgerEntry
+  +release(amount : Decimal, payment : Payment) : LedgerEntry
+  +credit(amount : Decimal, type : LedgerEntryType) : LedgerEntry
+}
+
+note right of Wallet
+  Each wallet has exactly one owner:
+  an Account or the PlatformAccount.
+  Balances are derived from LedgerEntry,
+  never stored or overwritten.
+end note
+
+class LedgerEntry {
+  +entryId : String
+  +type : LedgerEntryType
+  +balanceKind : BalanceKind
+  +direction : EntryDirection
+  +amount : Decimal
+  +occurredAt : Timestamp
+  +createReversal() : LedgerEntry
+}
+
+class AuditRecord {
+  +auditId : String
+  +actorId : String
+  +actorRole : String
+  +occurredAt : Timestamp
+  +reasonCode : String
+  +targetType : String
+  +targetId : String
+  +isComplete() : Boolean
+}
+
+note right of AuditRecord
+  Append-only. Every audit record,
+  including admin actions, carries a
+  structured reason code. Duplicate and
+  conflicting callbacks are logged here.
+end note
+
+' ===== Bill inquiry and payments =====
+class BillInquiry {
+  +inquiryId : String
+  +meterOrReference : String
+  +amountDue : Decimal
+  +serviceFee : Decimal
+  +total : Decimal
+  +isVerified : Boolean
+  +createdAt : Timestamp
+  +calculateTotal() : Decimal
+}
+
+note right of BillInquiry
+  isVerified is false for billers
+  without a live inquiry (US-08 N2).
+end note
+
+class Payment {
+  +paymentId : String
+  +reference : String
+  +idempotencyKey : String
+  +amount : Decimal
+  +serviceFee : Decimal
+  +totalAmount : Decimal
+  +status : PaymentStatus
+  +retryCount : int
+  +createdAt : Timestamp
+  +transitionTo(next : PaymentStatus, reasonCode : String) : PaymentStateChange
+  +incrementRetry() : void
+  +matchesIdempotencyKey(key : String) : Boolean
+  +isCountedInDailyTotal() : Boolean
+  +isAutoRefundable() : Boolean
+}
+
+note right of Payment
+  A Payment record is created when it
+  enters INITIATED, so rejected payments
+  are stored with status REJECTED.
+  serviceFee is a snapshot of the fee
+  in force when the payment started.
+  UNKNOWN is reported as Pending in
+  daily statistics and is never refunded
+  automatically.
+end note
+
+class PaymentStateChange {
+  +changeId : String
+  +fromStatus : PaymentStatus
+  +toStatus : PaymentStatus
+  +occurredAt : Timestamp
+  +reasonCode : String
+  +isAllowedTransition() : Boolean
+}
+
+class CallbackRecord {
+  +callbackId : String
+  +externalCallbackId : String
+  +source : String
+  +receivedAt : Timestamp
+  +outcome : CallbackOutcome
+  +isDuplicateOf(other : CallbackRecord) : Boolean
+  +isAuthenticated() : Boolean
+}
+
+note right of CallbackRecord
+  externalCallbackId identifies the biller's
+  callback so duplicates can be detected.
+  Duplicates and conflicts are ignored or
+  flagged, never applied again (US-14 E2, E3).
+end note
+
+class RefundRequest {
+  +requestId : String
+  +reason : String
+  +status : RequestStatus
+  +requestedAt : Timestamp
+  +decidedAt : Timestamp
+  +decisionReasonCode : String
+  +isEligible() : Boolean
+  +approve(reasonCode : String) : void
+  +reject(reasonCode : String) : void
+}
+
+note right of RefundRequest
+  An approved refund does not change
+  the Payment status (stays COMPLETED).
+  It reduces the day's totals in
+  daily statistics.
+end note
+
+class Notification {
+  +notificationId : String
+  +channel : NotificationChannel
+  +eventType : String
+  +status : DeliveryStatus
+  +attemptCount : int
+  +createdAt : Timestamp
+  +recordAttempt(failureReason : String) : void
+  +markDelivered() : void
+  +markUndelivered() : void
+}
+
+' ===== Billers and fees =====
+class Biller {
+  +billerId : String
+  +name : String
+  +status : BillerStatus
+  +disable() : void
+  +enable() : void
+  +isAvailable() : Boolean
+}
+
+class BillerOffering {
+  +offeringId : String
+  +name : String
+  +minAmount : Decimal
+  +maxAmount : Decimal
+  +status : BillerStatus
+  +isAmountAllowed(amount : Decimal) : Boolean
+  +isAvailable() : Boolean
+}
+
+class RequiredInputField {
+  +fieldName : String
+  +fieldType : String
+  +validate(value : String) : Boolean
+}
+
+class FeeRule {
+  +ruleId : String
+  +feeType : FeeType
+  +value : Decimal
+  +thresholdAmount : Decimal
+  +minimumFee : Decimal
+  +startDate : Date
+  +endDate : Date
+  +effectiveFrom : Timestamp
+  +calculateFee(amount : Decimal, paidAt : Timestamp) : Decimal
+  +isActiveOn(at : Timestamp) : Boolean
+}
+
+note right of FeeRule
+  Changes apply only to payments
+  started after effectiveFrom.
+  Existing payments keep their fee.
+end note
+
+class ConfigurationVersion {
+  +effectiveFrom : Timestamp
+  +reasonCode : String
+  +basicDailyLimit : Decimal
+  +verifiedDailyLimit : Decimal
+  +singlePaymentMin : Decimal
+  +singlePaymentMax : Decimal
+  +velocityMaxPayments : int
+  +velocityWindowSeconds : int
+  +velocityBlockMinutes : int
+  +billerTimeoutSeconds : int
+  +commissionRate : Decimal
+  +paymentRetryMinutes : String
+  +notificationRetrySeconds : String
+  +isEffectiveAt(at : Timestamp) : Boolean
+  +validate() : Boolean
+}
+
+note right of ConfigurationVersion
+  Payment retry intervals and notification
+  retry intervals are separate settings.
+end note
+
+' ===== Settlement and reconciliation =====
+class SettlementFile {
+  +fileId : String
+  +fileDate : Date
+  +totalCount : int
+  +totalAmount : Decimal
+  +status : SettlementFileStatus
+  +receivedAt : Timestamp
+  +validate() : Boolean
+}
+
+class SettlementLine {
+  +lineId : String
+  +externalReference : String
+  +amount : Decimal
+  +matches(payment : Payment) : Boolean
+}
+
+class ReconciliationReport {
+  +reportId : String
+  +runAt : Timestamp
+  +addDifference(difference : ReconciliationDifference) : void
+}
+
+class ReconciliationDifference {
+  +differenceId : String
+  +type : DifferenceType
+  +description : String
+  +flagForSupport() : void
+}
+
+' ===== Associations =====
+Account "1" -- "0..1" Wallet : owns
+PlatformAccount "1" -- "0..1" Wallet : collects fee income in
+Account "1" -- "0..*" Block : restricted by
+Staff "0..1" -- "0..*" Block : places or removes
+Account "1" -- "0..*" VerificationRequest : submits
+Staff "0..1" -- "0..*" VerificationRequest : decides
+
+Wallet "1" -- "0..*" LedgerEntry : records
+LedgerEntry "1" -- "1" AuditRecord : documented by
+
+Customer "1" -- "0..*" BillInquiry : requests
+BillerOffering "1" -- "0..*" BillInquiry : quoted for
+BillInquiry "0..1" -- "0..*" Payment : basis for
+
+Customer "1" -- "0..*" Payment : paid for
+Agent "0..1" -- "0..*" Payment : initiated by
+Wallet "1" -- "0..*" Payment : charged from
+BillerOffering "1" -- "0..*" Payment : pays
+Payment "1" -- "0..*" PaymentStateChange : history of
+Payment "0..1" -- "0..*" LedgerEntry : caused by
+Payment "0..1" -- "0..*" CallbackRecord : confirmed by
+Payment "0..1" -- "0..*" Notification : concerns
+Customer "1" -- "0..*" Notification : receives
+Payment "1" -- "0..1" RefundRequest : refund for
+Staff "0..1" -- "0..*" RefundRequest : decides
+
+Biller "1" -- "0..*" BillerOffering : offers
+BillerOffering "1" -- "0..*" RequiredInputField : requires
+Biller "1" -- "0..*" FeeRule : governed by
+
+Biller "1" -- "0..*" SettlementFile : sends
+SettlementFile "1" -- "0..*" SettlementLine : contains
+SettlementFile "1" -- "0..*" ReconciliationReport : checked by
+ReconciliationReport "1" -- "0..*" ReconciliationDifference : lists
+Payment "0..1" -- "0..*" ReconciliationDifference : concerns
+SettlementLine "0..1" -- "0..1" ReconciliationDifference : explains
+@enduml

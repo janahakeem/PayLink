@@ -1,0 +1,156 @@
+@startuml
+!theme plain
+hide circle
+skinparam linetype ortho
+
+entity "Users" as users {
+    * user_id : UUID <<PK>>
+    --
+    full_name : VARCHAR(100) NOT NULL
+    phone_number : VARCHAR(20) NOT NULL UNIQUE
+    national_id : VARCHAR(20) NOT NULL UNIQUE
+    password_hash : VARCHAR(255) NOT NULL
+    role : VARCHAR(20) NOT NULL
+    verification_level : VARCHAR(20) NOT NULL
+    account_status : VARCHAR(20) NOT NULL
+    created_at : TIMESTAMP NOT NULL
+}
+
+entity "Wallets" as wallets {
+    * wallet_id : UUID <<PK>>
+    --
+    user_id : UUID <<FK>> NOT NULL UNIQUE
+    currency : CHAR(3) NOT NULL
+    status : VARCHAR(20) NOT NULL
+    created_at : TIMESTAMP NOT NULL
+}
+
+entity "Ledger_Entries" as ledger {
+    * entry_id : UUID <<PK>>
+    --
+    wallet_id : UUID <<FK>> NOT NULL
+    payment_id : UUID <<FK>> NULL
+    entry_type : VARCHAR(30) NOT NULL
+    balance_type : VARCHAR(20) NOT NULL
+    amount : DECIMAL(18,2) NOT NULL
+    reference : VARCHAR(100) NOT NULL
+    created_at : TIMESTAMP NOT NULL
+}
+
+entity "Billers" as billers {
+    * biller_id : UUID <<PK>>
+    --
+    name : VARCHAR(100) NOT NULL
+    service_type : VARCHAR(30) NOT NULL
+    protocol : VARCHAR(30) NOT NULL
+    status : VARCHAR(20) NOT NULL
+    created_at : TIMESTAMP NOT NULL
+}
+
+entity "Biller_Services" as services {
+    * service_id : UUID <<PK>>
+    --
+    biller_id : UUID <<FK>> NOT NULL
+    service_name : VARCHAR(100) NOT NULL
+    required_fields : JSON NOT NULL
+    min_amount : DECIMAL(18,2) NOT NULL
+    max_amount : DECIMAL(18,2) NOT NULL
+    status : VARCHAR(20) NOT NULL
+}
+
+entity "Payments" as payments {
+    * payment_id : UUID <<PK>>
+    --
+    wallet_id : UUID <<FK>> NOT NULL
+    service_id : UUID <<FK>> NOT NULL
+    agent_id : UUID <<FK>> NULL
+    idempotency_key : VARCHAR(100) NOT NULL
+    bill_reference : VARCHAR(100) NOT NULL
+    amount : DECIMAL(18,2) NOT NULL
+    service_fee : DECIMAL(18,2) NOT NULL
+    total_amount : DECIMAL(18,2) NOT NULL
+    status : VARCHAR(30) NOT NULL
+    created_at : TIMESTAMP NOT NULL
+    updated_at : TIMESTAMP NOT NULL
+}
+
+entity "Payment_Status_History" as history {
+    * history_id : UUID <<PK>>
+    --
+    payment_id : UUID <<FK>> NOT NULL
+    from_status : VARCHAR(30)
+    to_status : VARCHAR(30) NOT NULL
+    reason : VARCHAR(255) NOT NULL
+    created_at : TIMESTAMP NOT NULL
+}
+
+entity "Fee_Rules" as fees {
+    * fee_rule_id : UUID <<PK>>
+    --
+    service_id : UUID <<FK>> NULL
+    biller_id : UUID <<FK>> NULL
+    fee_type : VARCHAR(20) NOT NULL
+    fee_value : DECIMAL(18,4) NOT NULL
+    minimum_fee : DECIMAL(18,2)
+    tier_threshold : DECIMAL(18,2)
+    start_date : TIMESTAMP
+    end_date : TIMESTAMP
+    is_active : BOOLEAN NOT NULL
+}
+
+entity "Notifications" as notifications {
+    * notification_id : UUID <<PK>>
+    --
+    payment_id : UUID <<FK>> NOT NULL
+    user_id : UUID <<FK>> NOT NULL
+    channel : VARCHAR(20) NOT NULL
+    message : TEXT NOT NULL
+    delivery_status : VARCHAR(20) NOT NULL
+    retry_count : INT NOT NULL
+    created_at : TIMESTAMP NOT NULL
+}
+
+entity "Audit_Logs" as audit {
+    * audit_id : UUID <<PK>>
+    --
+    actor_id : UUID <<FK>> NULL
+    actor_type : VARCHAR(20) NOT NULL
+    action : VARCHAR(100) NOT NULL
+    entity_type : VARCHAR(50) NOT NULL
+    entity_id : UUID NOT NULL
+    reason : TEXT NOT NULL
+    created_at : TIMESTAMP NOT NULL
+}
+
+' User and Wallet: One-to-One
+users ||--|| wallets : "owns"
+
+' Wallet Transactions
+wallets ||--o{ ledger : "records"
+wallets ||--o{ payments : "funds"
+
+' Biller and Service Relationships
+billers ||--o{ services : "provides"
+services ||--o{ payments : "receives"
+
+' Payment Financial Records
+payments |o--o{ ledger : "generates"
+
+' Payment State Tracking
+payments ||--o{ history : "tracks"
+
+' Payment Notifications
+payments ||--o{ notifications : "triggers"
+users ||--o{ notifications : "receives"
+
+' Configurable Fees
+services |o--o{ fees : "has fee rules"
+billers |o--o{ fees : "has promotions"
+
+' Agent-Assisted Payments
+users |o--o{ payments : "processes as agent"
+
+' Administrative Audit Records
+users |o--o{ audit : "performs"
+
+@enduml
