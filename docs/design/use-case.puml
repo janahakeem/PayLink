@@ -1,0 +1,146 @@
+@startuml
+title PayLink — Overall Use Case Diagram
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+skinparam usecase {
+  BackgroundColor #F8FBFF
+  BorderColor #355070
+  ArrowColor #355070
+  BackgroundColor<<ref>> #EEEEEE
+  BorderColor<<ref>> #888888
+}
+skinparam rectangle {
+  BorderColor #355070
+}
+
+actor Customer
+actor Agent
+actor "Support Employee" as Support
+actor Administrator
+actor "PayLink Scheduler" as Scheduler <<System>>
+
+actor Biller <<External System>>
+actor ElectroCo <<External System>>
+actor AquaCo <<External System>>
+actor TopUpNet <<External System>>
+actor NetCo <<External System, optional>>
+Biller <|-- ElectroCo
+Biller <|-- AquaCo
+Biller <|-- TopUpNet
+Biller <|-- NetCo
+
+actor "Notification Provider" as NP <<External System>>
+actor "SMS Provider" as SMS <<External System>>
+actor "Push Provider" as Push <<External System>>
+actor "Email Provider" as Email <<External System>>
+NP <|-- SMS
+NP <|-- Push
+NP <|-- Email
+
+rectangle "PayLink System" {
+
+  package "Accounts & Wallet" {
+    usecase "Register Customer" as Register
+    usecase "Submit Verification\nUpgrade Request" as SubmitVerify
+    usecase "Review Verification\nRequest" as ReviewVerify
+    usecase "View Wallet Balance &\nTransaction History" as ViewWallet
+    usecase "Top Up Wallet" as TopUp
+    usecase "Confirm Cash\nReceived" as ConfirmCash
+  }
+
+  package "Payment Processing" {
+    usecase "Run Bill Inquiry" as Inquiry
+    usecase "Pay Bill" as Pay
+    usecase "Pay Bill on Behalf\nof Customer" as AgentPay
+  }
+
+  package "Notifications" {
+    usecase "Send Payment\nNotification" as Notify
+    usecase "Retry Failed\nNotification" as RetryNotify
+  }
+
+  package "Refunds & Statistics" {
+    usecase "Request Refund for\nCompleted Payment" as RefundReq
+    usecase "Review Refund\nRequest" as RefundReview
+    usecase "View Daily Financial\nStatistics" as Stats
+  }
+
+  package "Biller Catalog & Configuration" {
+    usecase "Manage Billers\n& Services" as Manage
+    usecase "Browse Billers &\nRequired Input Fields" as Browse
+    usecase "Update Fees\n& Limits" as UpdateConfig
+  }
+
+  package "Support & Fraud Control" {
+    usecase "Search Payment by Reference\n& View Full History" as Search
+    usecase "Block Account" as Block
+    usecase "Unblock Account" as Unblock
+  }
+
+  package "Reconciliation" {
+    usecase "Run Nightly\nReconciliation" as Reconcile
+    usecase "View Reconciliation\nReport" as ViewReport
+  }
+
+  package "Biller Integration" {
+    usecase "Send Payment\nto Biller" as Send
+    usecase "Retry Unknown\nPayment" as RetryPay
+    usecase "Process Biller\nCallback" as Callback
+    usecase "Exchange Daily Batch\nwith NetCo" as Batch
+  }
+}
+
+Customer -- Register
+Customer -- SubmitVerify
+Customer -- ViewWallet
+Customer -- TopUp
+Customer -- Browse
+Customer -- Inquiry
+Customer -- Pay
+Customer -- Notify
+Customer -- RefundReq
+
+Agent -- ConfirmCash
+Agent -- AgentPay
+
+Administrator -- ReviewVerify
+Administrator -- Manage
+Administrator -- UpdateConfig
+Administrator -- Stats
+
+Support -- ReviewVerify
+Support -- Search
+Support -- Block
+Support -- Unblock
+Support -- ViewReport
+Support -- RefundReview
+Administrator -- RefundReview
+
+RetryPay -- Scheduler
+Batch -- Scheduler
+RetryNotify -- Scheduler
+Reconcile -- Scheduler
+
+Inquiry -- Biller
+Send -- Biller
+RetryPay -- Biller
+Reconcile -- Biller
+Callback -- TopUpNet
+Batch -- NetCo
+
+Notify -- NP
+RetryNotify -- NP
+
+ConfirmCash ..> TopUp : <<extend>>\n[agent cash top-up]
+AgentPay --|> Pay
+Pay ..> Send : <<include>>
+RetryNotify ..> Notify : <<extend>>\n[delivery fails]
+
+legend right
+  Overall view: only goal-level use cases are shown.
+  Internal steps (fee calculation, fraud checks, holds, ledger and
+  audit entries, payment outcomes) are in the detailed diagrams.
+  NetCo is optional and batch-only; it has no live inquiry.
+endlegend
+@enduml
