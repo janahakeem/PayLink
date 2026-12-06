@@ -19,4 +19,5 @@ class PercentageFeeStrategy:
         self._minimum = minimum
 
     def calculate(self, amount: Decimal) -> Decimal:
-        return amount * self._rate
+        fee = amount * self._rate
+        return max(fee, self._minimum)
