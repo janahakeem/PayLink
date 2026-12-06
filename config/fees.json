@@ -1,0 +1,13 @@
+{
+  "electricity": {"type": "fixed", "fee": "2.50"},
+  "water": {"type": "fixed", "fee": "2.50"},
+  "mobile_topup": {"type": "percentage", "rate": "0.015", "minimum": "1.00"},
+  "internet": {
+    "type": "tiered",
+    "threshold": "200.00",
+    "fee_up_to_threshold": "2.00",
+    "fee_above_threshold": "4.00"
+  },
+  "promotion": {"biller": null, "start": null, "end": null},
+  "agent_commission_rate": "0.40"
+}

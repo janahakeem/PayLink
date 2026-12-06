@@ -1,0 +1,20 @@
+# Python cache and test output
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+
+# Secrets and local settings
+.env
+
+# OS and editor files
+.DS_Store
+Thumbs.db
+.idea/
