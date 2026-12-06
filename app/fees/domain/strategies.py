@@ -38,4 +38,6 @@ class TieredFeeStrategy:
         self._fee_above_threshold = fee_above_threshold
 
     def calculate(self, amount: Decimal) -> Decimal:
-        return self._fee_up_to_threshold
+        if amount <= self._threshold:
+            return self._fee_up_to_threshold
+        return self._fee_above_threshold
