@@ -10,5 +10,5 @@ class Promotion:
         self._end = end
 
     def is_active(self, paid_at: datetime) -> bool:
-        return True
+        return self._start <= paid_at.date()
     
