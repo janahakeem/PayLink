@@ -1,4 +1,7 @@
 from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+CAIRO = ZoneInfo("Africa/Cairo")
 
 
 class Promotion:
@@ -10,5 +13,8 @@ class Promotion:
         self._end = end
 
     def is_active(self, paid_at: datetime) -> bool:
-        return self._start <= paid_at.date()
-    
+        paid_date = paid_at.astimezone(CAIRO).date()
+        return self._start <= paid_date <= self._end
+
+    def applies_to(self, biller: str, paid_at: datetime) -> bool:
+        return biller == self._biller and self.is_active(paid_at)
