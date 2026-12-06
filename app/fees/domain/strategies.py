@@ -1,4 +1,6 @@
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
+
+from app.fees.domain.rounding import round_money
 
 class FixedFeeStrategy:
     """Fee rule that always charges the same configured amount."""
@@ -18,9 +20,7 @@ class PercentageFeeStrategy:
         self._minimum = minimum
 
     def calculate(self, amount: Decimal) -> Decimal:
-        fee = (amount * self._rate).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
+        fee = round_money(amount * self._rate)
         return max(fee, self._minimum)
 
 

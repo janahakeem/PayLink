@@ -1,4 +1,6 @@
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
+
+from app.fees.domain.rounding import round_money
 
 
 class CommissionCalculator:
@@ -8,6 +10,4 @@ class CommissionCalculator:
         self._rate = rate
 
     def calculate(self, fee: Decimal) -> Decimal:
-        return (fee * self._rate).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
+        return round_money(fee * self._rate)
