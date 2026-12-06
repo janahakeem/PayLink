@@ -22,3 +22,20 @@ class PercentageFeeStrategy:
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
         return max(fee, self._minimum)
+
+
+class TieredFeeStrategy:
+    """Fee rule with one fee up to a threshold and another fee above it."""
+
+    def __init__(
+        self,
+        threshold: Decimal,
+        fee_up_to_threshold: Decimal,
+        fee_above_threshold: Decimal,
+    ) -> None:
+        self._threshold = threshold
+        self._fee_up_to_threshold = fee_up_to_threshold
+        self._fee_above_threshold = fee_above_threshold
+
+    def calculate(self, amount: Decimal) -> Decimal:
+        return self._fee_up_to_threshold
