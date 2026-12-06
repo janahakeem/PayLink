@@ -16,7 +16,7 @@ class InvalidTransition(Exception):
     """Raised when a payment tries a move the brief does not allow."""
 
 
-# Every allowed move and nothing else.
+# Every allowed move from the payment life cycle, and nothing else.
 _TRANSITIONS = {
     (PaymentStatus.INITIATED, "funds_ok"): PaymentStatus.FUNDS_HELD,
     (PaymentStatus.INITIATED, "checks_failed"): PaymentStatus.REJECTED,
@@ -31,6 +31,11 @@ _TRANSITIONS = {
 
 
 def transition(current: PaymentStatus, event: str) -> PaymentStatus:
+    """Return the next status for a payment, or raise InvalidTransition.
+
+    Only the moves in _TRANSITIONS are allowed. Anything else, including
+    any move out of a final state (COMPLETED, REJECTED, REFUNDED), is refused.
+    """
     try:
         return _TRANSITIONS[(current, event)]
     except KeyError:
