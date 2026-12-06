@@ -1,0 +1,12 @@
+from decimal import Decimal
+
+from app.fees.domain.strategies import PercentageFeeStrategy
+
+
+def test_percentage_fee_is_rate_times_amount() -> None:
+    strategy = PercentageFeeStrategy(
+        rate=Decimal("0.015"),
+        minimum=Decimal("1.00"),
+    )
+
+    assert strategy.calculate(Decimal("100.00")) == Decimal("1.50")
