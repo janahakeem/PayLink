@@ -29,3 +29,7 @@ class Notification:
     def record_failed_attempt(self, reason: str) -> None:
         self.attempt_count += 1
         self.last_failure_reason = reason
+
+    def mark_delivered(self) -> None:
+        self.attempt_count += 1
+        self.status = DeliveryStatus.DELIVERED
