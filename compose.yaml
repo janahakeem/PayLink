@@ -5,7 +5,7 @@ services:
     ports:
       - "8000:8000"
     environment:
-      DATABASE_URL: postgresql://paylink:paylink_dev@db:5432/paylink
+      DATABASE_URL: postgresql+psycopg://paylink:paylink_dev@db:5432/paylink
     depends_on:
       db:
         condition: service_healthy
