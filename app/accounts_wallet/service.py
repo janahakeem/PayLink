@@ -3,6 +3,7 @@ from sqlalchemy import text
 from uuid import UUID
 from sqlalchemy.engine import Engine
 from app.common.errors import InsufficientFunds
+from app.common.errors import HoldNotFound
 
 
 class WalletService:
@@ -60,7 +61,87 @@ class WalletService:
 
     def release_hold(self, payment_ref: str) -> None:
         """Move the held amount back to available (failed payment)."""
-        raise NotImplementedError
+        with self._engine.begin() as conn:
+            # Find the wallet and the amount originally moved to HELD.
+            hold_rows = conn.execute(
+                text(
+                    "SELECT wallet_id, SUM(amount) "
+                    "FROM ledger_entries "
+                    "WHERE reference = :r "
+                    "AND entry_type = 'HOLD' "
+                    "AND balance_type = 'HELD' "
+                    "GROUP BY wallet_id"
+                ),
+                {"r": payment_ref},
+            ).all()
+
+            if not hold_rows:
+                raise HoldNotFound(f"No hold found for payment {payment_ref}")
+            if len(hold_rows) != 1:
+                raise ValueError(f"Payment reference {payment_ref} belongs to multiple wallets")
+
+            wallet_id, held_amount = hold_rows[0]
+            held_amount = Decimal(held_amount)
+
+            if held_amount <= 0:
+                raise ValueError(f"No positive held amount found for payment {payment_ref}")
+
+            # Serialize release operations for this wallet.
+            conn.execute(
+                text("SELECT 1 FROM wallets WHERE wallet_id = :w FOR UPDATE"),
+                {"w": wallet_id},
+            )
+
+            # If this payment was already released, do nothing.
+            already_released = conn.execute(
+                text(
+                    "SELECT EXISTS ("
+                    "SELECT 1 FROM ledger_entries "
+                    "WHERE wallet_id = :w "
+                    "AND reference = :r "
+                    "AND entry_type = 'RELEASE'"
+                    ")"
+                ),
+                {"w": wallet_id, "r": payment_ref},
+            ).scalar_one()
+
+            if already_released:
+                return
+
+            # A captured payment must not be released.
+            already_captured = conn.execute(
+                text(
+                    "SELECT EXISTS ("
+                    "SELECT 1 FROM ledger_entries "
+                    "WHERE wallet_id = :w "
+                    "AND reference = :r "
+                    "AND entry_type = 'CAPTURE'"
+                    ")"
+                ),
+                {"w": wallet_id, "r": payment_ref},
+            ).scalar_one()
+
+            if already_captured:
+                raise ValueError(f"Payment {payment_ref} has already been captured")
+
+            # Reverse the original hold using two new ledger entries.
+            for balance_type, signed in (
+                ("HELD", -held_amount),
+                ("AVAILABLE", held_amount),
+            ):
+                conn.execute(
+                    text(
+                        "INSERT INTO ledger_entries "
+                        "(entry_id, wallet_id, entry_type, balance_type, amount, reference) "
+                        "VALUES (gen_random_uuid(), :w, 'RELEASE', :b, :a, :r)"
+                    ),
+                    {
+                        "w": wallet_id,
+                        "b": balance_type,
+                        "a": signed,
+                        "r": payment_ref,
+                    },
+                )
 
     def capture(
         self,
