@@ -3,9 +3,9 @@ from uuid import UUID
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 
-from app.payments.lifecycle import PaymentStatus
+from app.payments.domain.lifecycle import PaymentStatus
 from app.payments.models import Payment
-from app.payments.ports import PaymentRecord, PaymentRequest
+from app.payments.domain.ports import PaymentRecord, PaymentRequest
 
 
 class SqlIdempotencyStore:

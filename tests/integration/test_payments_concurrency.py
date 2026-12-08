@@ -8,8 +8,8 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
-from app.payments.idempotency import PaymentService
-from app.payments.ports import PaymentInProgress, PaymentRequest
+from app.payments.domain.idempotency import PaymentService
+from app.payments.domain.ports import PaymentInProgress, PaymentRequest
 from app.payments.store import SqlIdempotencyStore
 from tests.payments.fakes import FakeBiller, FakeWallet
 

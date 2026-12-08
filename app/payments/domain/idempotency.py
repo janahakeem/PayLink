@@ -1,7 +1,7 @@
 from uuid import uuid4
 
-from app.payments.lifecycle import PaymentStatus, transition
-from app.payments.ports import (
+from app.payments.domain.lifecycle import PaymentStatus, transition
+from app.payments.domain.ports import (
     BillerOutcome,
     BillerPort,
     IdempotencyConflict,

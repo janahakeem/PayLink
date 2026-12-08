@@ -3,7 +3,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app.common.clock import (
+from app.common.domain.clock import (
     NaiveDatetimeError,
     cairo_date,
     promotion_covers,
