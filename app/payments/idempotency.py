@@ -1,0 +1,61 @@
+from uuid import uuid4
+
+from app.payments.lifecycle import PaymentStatus, transition
+from app.payments.ports import (
+    BillerOutcome,
+    BillerPort,
+    IdempotencyConflict,
+    IdempotencyStore,
+    InsufficientFunds,
+    PaymentInProgress,
+    PaymentRecord,
+    PaymentRequest,
+    PaymentResult,
+    WalletPort,
+)
+
+_OUTCOME_EVENT = {
+    BillerOutcome.CONFIRMED: "biller_confirmed",
+    BillerOutcome.REFUSED: "biller_refused",
+    BillerOutcome.TIMEOUT: "timeout",
+}
+
+
+class PaymentService:
+    def __init__(self, store: IdempotencyStore, wallet: WalletPort, biller: BillerPort) -> None:
+        self._store = store
+        self._wallet = wallet
+        self._biller = biller
+
+    def submit(self, request: PaymentRequest) -> PaymentResult:
+        created, record = self._store.get_or_reserve(request, uuid4())
+        if not created:
+            return self._answer_repeat(request, record)
+        status = self._run(request, record)
+        self._store.save_status(record.payment_id, status)
+        return PaymentResult(record.payment_id, status)
+
+    def _answer_repeat(self, request: PaymentRequest, record: PaymentRecord) -> PaymentResult:
+        if record.fingerprint != request.fingerprint():
+            raise IdempotencyConflict("key reused with different payment details")
+        if record.status is PaymentStatus.INITIATED:
+            raise PaymentInProgress("first request with this key is still running")
+        return PaymentResult(record.payment_id, record.status)
+
+    def _run(self, request: PaymentRequest, record: PaymentRecord) -> PaymentStatus:
+        payment_ref = f"PAY-{record.payment_id}"
+        status = PaymentStatus.INITIATED
+        try:
+            self._wallet.hold(request.wallet_id, request.total, payment_ref)
+        except InsufficientFunds:
+            return transition(status, "checks_failed")
+        status = transition(status, "funds_ok")
+        status = transition(status, "sent_to_biller")
+        outcome = self._biller.send(payment_ref, request.bill_reference, request.amount)
+        status = transition(status, _OUTCOME_EVENT[outcome])
+        if status is PaymentStatus.COMPLETED:
+            self._wallet.capture(payment_ref, request.amount, request.fee)
+        elif status is PaymentStatus.FAILED:
+            self._wallet.release_hold(payment_ref)
+            status = transition(status, "hold_released")
+        return status
