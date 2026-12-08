@@ -10,7 +10,7 @@ from enum import Enum
 from typing import Protocol
 from uuid import UUID
 
-from app.payments.lifecycle import PaymentStatus
+from app.payments.domain.lifecycle import PaymentStatus
 
 
 class InsufficientFunds(Exception):

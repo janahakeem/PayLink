@@ -1,6 +1,6 @@
 import pytest
 
-from app.payments.lifecycle import (
+from app.payments.domain.lifecycle import (
     InvalidTransition,
     PaymentStatus,
     transition,

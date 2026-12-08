@@ -3,9 +3,9 @@ from threading import Barrier, Thread
 
 import pytest
 
-from app.payments.idempotency import PaymentService
-from app.payments.lifecycle import PaymentStatus
-from app.payments.ports import (
+from app.payments.domain.idempotency import PaymentService
+from app.payments.domain.lifecycle import PaymentStatus
+from app.payments.domain.ports import (
     BillerOutcome,
     IdempotencyConflict,
     PaymentInProgress,

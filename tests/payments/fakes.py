@@ -4,8 +4,8 @@ from decimal import Decimal
 from threading import Lock
 from uuid import UUID
 
-from app.payments.lifecycle import PaymentStatus
-from app.payments.ports import (
+from app.payments.domain.lifecycle import PaymentStatus
+from app.payments.domain.ports import (
     BillerOutcome,
     HoldNotFound,
     InsufficientFunds,
