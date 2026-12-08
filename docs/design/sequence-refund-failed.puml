@@ -1,4 +1,4 @@
-@startuml PayLink
+@startuml
 title PayLink - Refund a Failed Payment
 
 participant "Biller System" as Biller
