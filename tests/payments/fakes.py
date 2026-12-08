@@ -1,5 +1,6 @@
-"""Test doubles. They record calls so tests can count holds and biller calls."""
+"""Test doubles. They record calls so tests can count holds, captures and biller calls."""
 
+from datetime import datetime
 from decimal import Decimal
 from threading import Lock
 from uuid import UUID
@@ -11,6 +12,7 @@ from app.payments.domain.ports import (
     InsufficientFunds,
     PaymentRecord,
     PaymentRequest,
+    UnknownItem,
 )
 
 
@@ -25,7 +27,7 @@ class FakeWallet:
 
     def hold(self, wallet_id: str, amount: Decimal, payment_ref: str) -> None:
         with self._lock:
-            if payment_ref in self.held:  # same hold twice does nothing 
+            if payment_ref in self.held:
                 return
             if amount > self.available:
                 raise InsufficientFunds(f"need {amount}, have {self.available}")
@@ -54,12 +56,19 @@ class FakeBiller:
     def __init__(self, outcome: BillerOutcome = BillerOutcome.CONFIRMED) -> None:
         self.outcome = outcome
         self.calls: list[tuple[str, str, Decimal]] = []
+        self.query_answers: list[BillerOutcome] = []
+        self.query_calls: list[str] = []
         self._lock = Lock()
 
     def send(self, payment_ref: str, bill_reference: str, amount: Decimal) -> BillerOutcome:
         with self._lock:
             self.calls.append((payment_ref, bill_reference, amount))
         return self.outcome
+
+    def query(self, payment_ref: str) -> BillerOutcome:
+        with self._lock:
+            self.query_calls.append(payment_ref)
+            return self.query_answers.pop(0)
 
 
 class FakeIdempotencyStore:
@@ -68,6 +77,8 @@ class FakeIdempotencyStore:
     def __init__(self) -> None:
         self._by_key: dict[tuple[str, str], PaymentRecord] = {}
         self._by_id: dict[UUID, PaymentRecord] = {}
+        self._unknown_since: dict[UUID, datetime] = {}
+        self._retries: dict[UUID, int] = {}
         self._lock = Lock()
 
     def get_or_reserve(self, request: PaymentRequest, payment_id: UUID) -> tuple[bool, PaymentRecord]:
@@ -83,3 +94,36 @@ class FakeIdempotencyStore:
     def save_status(self, payment_id: UUID, status: PaymentStatus) -> None:
         with self._lock:
             self._by_id[payment_id].status = status
+
+    def mark_unknown(self, payment_id: UUID, at: datetime) -> None:
+        with self._lock:
+            self._by_id[payment_id].status = PaymentStatus.UNKNOWN
+            self._unknown_since[payment_id] = at
+            self._retries[payment_id] = 0
+
+    def list_unknown(self) -> list[UnknownItem]:
+        with self._lock:
+            items = []
+            for payment_id, record in self._by_id.items():
+                if record.status is PaymentStatus.UNKNOWN:
+                    wallet_id, _, amount, fee = record.fingerprint
+                    items.append(
+                        UnknownItem(
+                            payment_id=payment_id,
+                            payment_ref=f"PAY-{payment_id}",
+                            wallet_id=wallet_id,
+                            amount=amount,
+                            fee=fee,
+                            unknown_since=self._unknown_since[payment_id],
+                            retry_count=self._retries[payment_id],
+                        )
+                    )
+            return items
+
+    def save_retry(self, payment_id: UUID, retry_count: int) -> None:
+        with self._lock:
+            self._retries[payment_id] = retry_count
+
+    def current_status(self, payment_id: UUID) -> PaymentStatus:
+        with self._lock:
+            return self._by_id[payment_id].status
