@@ -1,5 +1,8 @@
+from datetime import datetime
+from typing import Callable
 from uuid import uuid4
 
+from app.common.domain.clock import CAIRO_TZ
 from app.payments.domain.lifecycle import PaymentStatus, transition
 from app.payments.domain.ports import (
     BillerOutcome,
@@ -22,17 +25,27 @@ _OUTCOME_EVENT = {
 
 
 class PaymentService:
-    def __init__(self, store: IdempotencyStore, wallet: WalletPort, biller: BillerPort) -> None:
+    def __init__(
+        self,
+        store: IdempotencyStore,
+        wallet: WalletPort,
+        biller: BillerPort,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
         self._store = store
         self._wallet = wallet
         self._biller = biller
+        self._clock = clock or (lambda: datetime.now(CAIRO_TZ))
 
     def submit(self, request: PaymentRequest) -> PaymentResult:
         created, record = self._store.get_or_reserve(request, uuid4())
         if not created:
             return self._answer_repeat(request, record)
         status = self._run(request, record)
-        self._store.save_status(record.payment_id, status)
+        if status is PaymentStatus.UNKNOWN:
+            self._store.mark_unknown(record.payment_id, self._clock())
+        else:
+            self._store.save_status(record.payment_id, status)
         return PaymentResult(record.payment_id, status)
 
     def _answer_repeat(self, request: PaymentRequest, record: PaymentRecord) -> PaymentResult:
