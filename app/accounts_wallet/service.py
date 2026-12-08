@@ -15,10 +15,16 @@ class WalletService:
 
 
     def get_balance(self, wallet_id: UUID) -> dict[str, Decimal]:
+        """Return {'available': Decimal, 'held': Decimal}, computed from the ledger."""
         with self._engine.connect() as conn:
             return self._balance(conn, wallet_id)
 
     def hold(self, wallet_id: UUID, amount: Decimal, payment_ref: str) -> None:
+        """Move amount from available to held, atomically.
+
+        Locks the wallet row first so concurrent holds are serialized.
+        Raises InsufficientFunds if available balance is less than amount.
+        """
         with self._engine.begin() as conn:
             # Lock the wallet row so concurrent holds run one after the other
             conn.execute(
@@ -39,6 +45,7 @@ class WalletService:
 
     @staticmethod
     def _balance(conn, wallet_id: UUID) -> dict[str, Decimal]:
+        """Sum signed ledger entries per balance type for one wallet."""
         rows = conn.execute(
             text(
                 "SELECT balance_type, COALESCE(SUM(amount), 0) "
