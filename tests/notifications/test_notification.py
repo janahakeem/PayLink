@@ -27,3 +27,10 @@ def test_recording_a_failed_attempt_increments_count_and_keeps_pending():
     assert n.attempt_count == 1
     assert n.status == DeliveryStatus.PENDING
     assert n.last_failure_reason == "provider down"
+
+def test_mark_delivered_counts_the_successful_attempt():
+    n = make_notification()
+    n.record_failed_attempt("timeout")
+    n.mark_delivered()
+    assert n.status == DeliveryStatus.DELIVERED
+    assert n.attempt_count == 2
