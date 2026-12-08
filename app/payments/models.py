@@ -27,6 +27,7 @@ class Payment(Base):
     total_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2))
     status: Mapped[str] = mapped_column(String(30))
     retry_count: Mapped[int] = mapped_column(default=0)
+    unknown_since: Mapped[datetime | None] = mapped_column(TS, nullable=True)
     created_at: Mapped[datetime] = mapped_column(TS, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(TS, server_default=func.now())
 
@@ -41,5 +42,10 @@ class Payment(Base):
             "amount > 0 AND service_fee >= 0 AND total_amount = amount + service_fee",
             name="ck_payments_totals",
         ),
-        CheckConstraint("retry_count >= 0", name="ck_payments_retry"),
+        CheckConstraint("retry_count >= 0", name="ck_payments_retry"
+        ),
+        CheckConstraint(
+            "status <> 'UNKNOWN' OR unknown_since IS NOT NULL",
+            name="ck_payments_unknown_since",
+        ),
     )
