@@ -27,9 +27,18 @@ class Notification:
     last_failure_reason: str | None = None
 
     def record_failed_attempt(self, reason: str) -> None:
+        if self.status != DeliveryStatus.PENDING:
+            raise ValueError(f"Notification already final: {self.status.value}")
         self.attempt_count += 1
         self.last_failure_reason = reason
 
     def mark_delivered(self) -> None:
+        if self.status != DeliveryStatus.PENDING:
+            raise ValueError(f"Notification already final: {self.status.value}")
         self.attempt_count += 1
         self.status = DeliveryStatus.DELIVERED
+
+    def mark_undelivered(self) -> None:
+        if self.status != DeliveryStatus.PENDING:
+            raise ValueError(f"Notification already final: {self.status.value}")
+        self.status = DeliveryStatus.UNDELIVERED
