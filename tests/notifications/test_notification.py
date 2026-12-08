@@ -1,3 +1,4 @@
+import pytest
 from app.notifications.domain.notification import (
     Channel,
     DeliveryStatus,
@@ -34,3 +35,28 @@ def test_mark_delivered_counts_the_successful_attempt():
     n.mark_delivered()
     assert n.status == DeliveryStatus.DELIVERED
     assert n.attempt_count == 2
+
+def test_mark_undelivered_sets_final_status():
+    n = make_notification()
+    n.mark_undelivered()
+    assert n.status == DeliveryStatus.UNDELIVERED
+
+
+def _deliver(n):
+    n.mark_delivered()
+
+
+def _undeliver(n):
+    n.mark_undelivered()
+
+
+@pytest.mark.parametrize("make_final", [_deliver, _undeliver])
+def test_final_notification_cannot_change_again(make_final):
+    n = make_notification()
+    make_final(n)
+    with pytest.raises(ValueError):
+        n.record_failed_attempt("late failure")
+    with pytest.raises(ValueError):
+        n.mark_delivered()
+    with pytest.raises(ValueError):
+        n.mark_undelivered()
