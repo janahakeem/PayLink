@@ -24,3 +24,8 @@ class Notification:
     message: str
     status: DeliveryStatus = DeliveryStatus.PENDING
     attempt_count: int = 0
+    last_failure_reason: str | None = None
+
+    def record_failed_attempt(self, reason: str) -> None:
+        self.attempt_count += 1
+        self.last_failure_reason = reason
