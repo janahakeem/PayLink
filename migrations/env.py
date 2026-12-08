@@ -10,10 +10,15 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from app.common.db import Base
 from app.accounts_wallet import models  # noqa
+from app.billers import models  # noqa
+from app.payments import models  # noqa
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
 config = context.config
+database_url = os.getenv("DATABASE_URL")
+if database_url:
+    config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.

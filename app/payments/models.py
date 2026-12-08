@@ -17,8 +17,9 @@ class Payment(Base):
 
     payment_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     wallet_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("wallets.wallet_id"))
-    # service_id has no foreign key yet: billers table is not on main.
-    service_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    service_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("biller_services.service_id"), nullable=True
+    )
     agent_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), ForeignKey("users.user_id"), nullable=True)
     idempotency_key: Mapped[str] = mapped_column(String(100))
     bill_reference: Mapped[str] = mapped_column(String(100))
