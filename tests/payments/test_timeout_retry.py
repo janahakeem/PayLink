@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta
 from decimal import Decimal
+from uuid import UUID
 
 import pytest
 
@@ -12,7 +13,7 @@ from app.payments.domain.retry_policy import is_timed_out, next_retry_due
 from tests.payments.fakes import FakeBiller, FakeIdempotencyStore, FakeWallet
 
 T0 = datetime(2026, 12, 10, 10, 0, 0, tzinfo=CAIRO_TZ)
-WALLET = "11111111-1111-1111-1111-111111111111"
+WALLET = UUID("11111111-1111-1111-1111-111111111111")
 
 
 def make_request() -> PaymentRequest:

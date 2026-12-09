@@ -1,6 +1,7 @@
 """Types and interfaces for the payments module (domain layer, no database).
 
-Wallet names follow written spec. BillerPort is PROPOSED."""
+Wallet calls follow service.py. Errors come from app/common/errors.py.
+BillerPort is still PROPOSED."""
 
 from dataclasses import dataclass
 from datetime import datetime
@@ -10,15 +11,6 @@ from typing import Protocol
 from uuid import UUID
 
 from app.payments.domain.lifecycle import PaymentStatus
-
-
-class InsufficientFunds(Exception):
-    """Available balance is lower than the amount to hold.
-    TODO: replace with app.common.errors.InsufficientFunds once member 1 merges it."""
-
-
-class HoldNotFound(Exception):
-    """No open hold exists for this payment reference."""
 
 
 class IdempotencyConflict(Exception):
@@ -35,15 +27,24 @@ class BillerOutcome(str, Enum):
     TIMEOUT = "timeout"
 
 
+class FinalOutcome(str, Enum):
+    """Customer-visible outcomes that have a notification template."""
+
+    COMPLETED = "COMPLETED"
+    FAILED = "FAILED"
+
+
 @dataclass(frozen=True)
 class PaymentRequest:
-    wallet_id: str
+    wallet_id: UUID
     bill_reference: str
     amount: Decimal
     fee: Decimal
     idempotency_key: str
 
     def __post_init__(self) -> None:
+        if not isinstance(self.wallet_id, UUID):
+            raise TypeError("wallet_id must be a UUID, as in member 1's WalletService")
         for name in ("amount", "fee"):
             if not isinstance(getattr(self, name), Decimal):
                 raise TypeError(f"{name} must be Decimal, never float")
@@ -60,6 +61,7 @@ class PaymentRequest:
 class PaymentResult:
     payment_id: UUID
     status: PaymentStatus
+    replayed: bool = False
 
 
 @dataclass
@@ -73,7 +75,7 @@ class PaymentRecord:
 class UnknownItem:
     payment_id: UUID
     payment_ref: str
-    wallet_id: str
+    wallet_id: UUID
     amount: Decimal
     fee: Decimal
     unknown_since: datetime
@@ -81,7 +83,7 @@ class UnknownItem:
 
 
 class WalletPort(Protocol):
-    def hold(self, wallet_id: str, amount: Decimal, payment_ref: str) -> None: ...
+    def hold(self, wallet_id: UUID, amount: Decimal, payment_ref: str) -> None: ...
 
     def release_hold(self, payment_ref: str) -> None: ...
 
@@ -91,9 +93,7 @@ class WalletPort(Protocol):
 class BillerPort(Protocol):
     def send(self, payment_ref: str, bill_reference: str, amount: Decimal) -> BillerOutcome: ...
 
-    def query(self, payment_ref: str) -> BillerOutcome:
-        """PROPOSED: ask the biller what happened to an earlier send."""
-        ...
+    def query(self, payment_ref: str) -> BillerOutcome: ...
 
 
 class IdempotencyStore(Protocol):
@@ -106,3 +106,16 @@ class IdempotencyStore(Protocol):
     def list_unknown(self) -> list[UnknownItem]: ...
 
     def save_retry(self, payment_id: UUID, retry_count: int) -> None: ...
+
+
+class FeeQuoter(Protocol):
+    """Satisfied by app.fees.domain.fee_calculator.FeeCalculator as it is."""
+
+    def calculate_fee(self, biller: str, amount: Decimal, paid_at: datetime) -> Decimal: ...
+
+
+class PaymentNotifier(Protocol):
+    """Port for notifications. The real adapter is written once dispatcher.py is shared."""
+
+    def payment_finished(self, customer_id: UUID, payment_id: UUID,
+                         outcome: FinalOutcome, amount: Decimal, reason: str) -> None: ...

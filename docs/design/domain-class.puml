@@ -1,4 +1,4 @@
-@startuml
+@startuml PayLink
 title PayLink Domain Class Diagram
 
 skinparam classAttributeIconSize 0
