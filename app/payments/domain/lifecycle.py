@@ -1,44 +1,23 @@
-from enum import Enum
+"""Transition entry point. Delegates the rules to the State classes in states.py."""
 
+from app.payments.domain.states import InvalidTransition, PaymentStatus, state_for
 
-class PaymentStatus(str, Enum):
-    INITIATED = "INITIATED"
-    REJECTED = "REJECTED"
-    FUNDS_HELD = "FUNDS_HELD"
-    SENT_TO_BILLER = "SENT_TO_BILLER"
-    COMPLETED = "COMPLETED"
-    FAILED = "FAILED"
-    UNKNOWN = "UNKNOWN"
-    REFUNDED = "REFUNDED"
+__all__ = ["InvalidTransition", "PaymentStatus", "transition"]
 
-
-class InvalidTransition(Exception):
-    """Raised when a payment tries a move the brief does not allow."""
-
-
-# Every allowed move from the payment life cycle, and nothing else.
-_TRANSITIONS = {
-    (PaymentStatus.INITIATED, "funds_ok"): PaymentStatus.FUNDS_HELD,
-    (PaymentStatus.INITIATED, "checks_failed"): PaymentStatus.REJECTED,
-    (PaymentStatus.FUNDS_HELD, "sent_to_biller"): PaymentStatus.SENT_TO_BILLER,
-    (PaymentStatus.SENT_TO_BILLER, "biller_confirmed"): PaymentStatus.COMPLETED,
-    (PaymentStatus.SENT_TO_BILLER, "biller_refused"): PaymentStatus.FAILED,
-    (PaymentStatus.SENT_TO_BILLER, "timeout"): PaymentStatus.UNKNOWN,
-    (PaymentStatus.UNKNOWN, "biller_confirmed"): PaymentStatus.COMPLETED,
-    (PaymentStatus.UNKNOWN, "biller_refused"): PaymentStatus.FAILED,
-    (PaymentStatus.FAILED, "hold_released"): PaymentStatus.REFUNDED,
+_EVENT_METHOD = {
+    "funds_ok": "on_funds_ok",
+    "checks_failed": "on_checks_failed",
+    "sent_to_biller": "on_sent_to_biller",
+    "biller_confirmed": "on_biller_confirmed",
+    "biller_refused": "on_biller_refused",
+    "timeout": "on_timeout",
+    "hold_released": "on_hold_released",
 }
 
 
 def transition(current: PaymentStatus, event: str) -> PaymentStatus:
-    """Return the next status for a payment, or raise InvalidTransition.
-
-    Only the moves in _TRANSITIONS are allowed. Anything else, including
-    any move out of a final state (COMPLETED, REJECTED, REFUNDED), is refused.
-    """
-    try:
-        return _TRANSITIONS[(current, event)]
-    except KeyError:
-        raise InvalidTransition(
-            f"{current.value} cannot take event '{event}'"
-        ) from None
+    """Return the next status, or raise InvalidTransition."""
+    method = _EVENT_METHOD.get(event)
+    if method is None:
+        raise InvalidTransition(f"unknown event '{event}'")
+    return getattr(state_for(current), method)().status
