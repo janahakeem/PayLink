@@ -31,9 +31,7 @@ def upgrade() -> None:
             nullable=False,
             server_default="0.4000",
         ),
-        sa.Column(
-            "is_active", sa.Boolean(), nullable=False, server_default=sa.true()
-        ),
+        sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column(
             "updated_at",
             sa.DateTime(timezone=True),
@@ -71,9 +69,7 @@ def upgrade() -> None:
         sa.Column("biller_code", sa.String(60), nullable=False),
         sa.Column("start_date", sa.Date(), nullable=False),
         sa.Column("end_date", sa.Date(), nullable=False),
-        sa.Column(
-            "is_active", sa.Boolean(), nullable=False, server_default=sa.true()
-        ),
+        sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()),
         sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
@@ -102,9 +98,7 @@ def upgrade() -> None:
         sa.Column("event_type", sa.String(40), nullable=False),
         sa.Column("message", sa.Text(), nullable=False),
         sa.Column("delivery_status", sa.String(20), nullable=False),
-        sa.Column(
-            "attempt_count", sa.Integer(), nullable=False, server_default="0"
-        ),
+        sa.Column("attempt_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("last_failure_reason", sa.Text(), nullable=True),
         sa.Column(
             "created_at",
@@ -170,9 +164,7 @@ def upgrade() -> None:
             name="ck_recon_diff_type",
         ),
     )
-    op.create_index(
-        "ix_recon_diff_report", "reconciliation_differences", ["report_id"]
-    )
+    op.create_index("ix_recon_diff_report", "reconciliation_differences", ["report_id"])
 
     op.create_table(
         "reconciliation_resolutions",
@@ -191,9 +183,7 @@ def upgrade() -> None:
             name="ck_recon_res_target_status",
         ),
     )
-    op.create_index(
-        "ix_recon_res_report", "reconciliation_resolutions", ["report_id"]
-    )
+    op.create_index("ix_recon_res_report", "reconciliation_resolutions", ["report_id"])
 
 
 def downgrade() -> None:

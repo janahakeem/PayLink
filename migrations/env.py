@@ -6,13 +6,12 @@ from sqlalchemy import pool
 from alembic import context
 import sys
 import os
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from app.common.db import Base
-from app.accounts_wallet import models  # noqa
-from app.billers import models  # noqa
-from app.payments import models  # noqa
-from app.accounts_wallet import models  # noqa: F401
+from app.accounts_wallet import models as _accounts_wallet_models  # noqa: F401
+from app.billers import models as _biller_models  # noqa: F401
 from app.fees import models as _fees_models  # noqa: F401
 from app.notifications import models as _notifications_models  # noqa: F401
 from app.payments import models as _payments_models  # noqa: F401
@@ -80,9 +79,7 @@ def run_migrations_online() -> None:
     )
 
     with connectable.connect() as connection:
-        context.configure(
-            connection=connection, target_metadata=target_metadata
-        )
+        context.configure(connection=connection, target_metadata=target_metadata)
 
         with context.begin_transaction():
             context.run_migrations()

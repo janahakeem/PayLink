@@ -17,6 +17,7 @@ class PaymentStatus(str, Enum):
     UNKNOWN = "UNKNOWN"
     REFUNDED = "REFUNDED"
 
+
 class InvalidTransition(Exception):
     """Raised when a state is asked to do something the brief does not allow."""
 
@@ -111,8 +112,14 @@ class RefundedState(PaymentState):
 _STATES = {
     cls.status: cls
     for cls in (
-        InitiatedState, FundsHeldState, SentToBillerState, UnknownState,
-        FailedState, CompletedState, RejectedState, RefundedState,
+        InitiatedState,
+        FundsHeldState,
+        SentToBillerState,
+        UnknownState,
+        FailedState,
+        CompletedState,
+        RejectedState,
+        RefundedState,
     )
 }
 

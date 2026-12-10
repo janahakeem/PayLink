@@ -33,7 +33,9 @@ class PayBillCommand:
 
 
 class PayBillService:
-    def __init__(self, payments: PaymentService, fees: FeeQuoter, notifier: PaymentNotifier) -> None:
+    def __init__(
+        self, payments: PaymentService, fees: FeeQuoter, notifier: PaymentNotifier
+    ) -> None:
         self._payments = payments
         self._fees = fees
         self._notifier = notifier
@@ -41,21 +43,33 @@ class PayBillService:
     def pay(self, cmd: PayBillCommand) -> PaymentResult:
         require_aware(cmd.paid_at)
         fee = self._fees.calculate_fee(cmd.biller, cmd.amount, cmd.paid_at)
-        result = self._payments.submit(PaymentRequest(
-            wallet_id=cmd.wallet_id,
-            bill_reference=cmd.bill_reference,
-            amount=cmd.amount,
-            fee=fee,
-            idempotency_key=cmd.idempotency_key,
-        ))
+        result = self._payments.submit(
+            PaymentRequest(
+                wallet_id=cmd.wallet_id,
+                bill_reference=cmd.bill_reference,
+                amount=cmd.amount,
+                fee=fee,
+                idempotency_key=cmd.idempotency_key,
+            )
+        )
         if not result.replayed:
             self._announce(cmd, result)
         return result
 
     def _announce(self, cmd: PayBillCommand, result: PaymentResult) -> None:
         if result.status is PaymentStatus.COMPLETED:
-            self._notifier.payment_finished(cmd.customer_id, result.payment_id,
-                                            FinalOutcome.COMPLETED, cmd.amount, "")
+            self._notifier.payment_finished(
+                cmd.customer_id,
+                result.payment_id,
+                FinalOutcome.COMPLETED,
+                cmd.amount,
+                "",
+            )
         elif result.status is PaymentStatus.REFUNDED:
-            self._notifier.payment_finished(cmd.customer_id, result.payment_id, FinalOutcome.FAILED,
-                                            cmd.amount, "the biller did not accept the payment")
+            self._notifier.payment_finished(
+                cmd.customer_id,
+                result.payment_id,
+                FinalOutcome.FAILED,
+                cmd.amount,
+                "the biller did not accept the payment",
+            )

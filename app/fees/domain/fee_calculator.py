@@ -33,16 +33,12 @@ class FeeCalculator:
             end=date.fromisoformat(entry["end"]),
         )
 
-    def calculate_fee(
-        self, biller: str, amount: Decimal, paid_at: datetime
-    ) -> Decimal:
+    def calculate_fee(self, biller: str, amount: Decimal, paid_at: datetime) -> Decimal:
         rule = self._biller_rules.get(biller)
         if rule is None:
             raise ValueError(f"Unknown biller: {biller}")
 
-        if self._promotion is not None and self._promotion.applies_to(
-            biller, paid_at
-        ):
+        if self._promotion is not None and self._promotion.applies_to(biller, paid_at):
             return ZERO_FEE
 
         return self._strategies[rule].calculate(amount)

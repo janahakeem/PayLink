@@ -45,16 +45,22 @@ class FakeWallet:
             self.available += self.held.pop(payment_ref)
             self.released.append(payment_ref)
 
-    def capture(self, payment_ref: str, biller_amount: Decimal, fee_amount: Decimal) -> None:
+    def capture(
+        self, payment_ref: str, biller_amount: Decimal, fee_amount: Decimal
+    ) -> None:
         with self._lock:
             if payment_ref not in self.held:
                 raise HoldNotFound(payment_ref)
             if biller_amount + fee_amount != self.held[payment_ref]:
-                raise ValueError("biller_amount + fee_amount must equal the held amount")
+                raise ValueError(
+                    "biller_amount + fee_amount must equal the held amount"
+                )
             del self.held[payment_ref]
             self.captured[payment_ref] = (biller_amount, fee_amount)
 
-    def credit(self, wallet_id: UUID, amount: Decimal, reason: str, reference: str) -> None:
+    def credit(
+        self, wallet_id: UUID, amount: Decimal, reason: str, reference: str
+    ) -> None:
         with self._lock:
             self.available += amount
             self.credits.append((wallet_id, amount, reason, reference))
@@ -68,7 +74,9 @@ class FakeBiller:
         self.query_calls: list[str] = []
         self._lock = Lock()
 
-    def send(self, payment_ref: str, bill_reference: str, amount: Decimal) -> BillerOutcome:
+    def send(
+        self, payment_ref: str, bill_reference: str, amount: Decimal
+    ) -> BillerOutcome:
         with self._lock:
             self.calls.append((payment_ref, bill_reference, amount))
         return self.outcome
@@ -93,7 +101,9 @@ class FakeNotifier:
     def __init__(self) -> None:
         self.sent: list[tuple[UUID, UUID, FinalOutcome, Decimal, str]] = []
 
-    def payment_finished(self, customer_id, payment_id, outcome, amount, reason) -> None:
+    def payment_finished(
+        self, customer_id, payment_id, outcome, amount, reason
+    ) -> None:
         self.sent.append((customer_id, payment_id, outcome, amount, reason))
 
 
@@ -107,12 +117,16 @@ class FakeIdempotencyStore:
         self._retries: dict[UUID, int] = {}
         self._lock = Lock()
 
-    def get_or_reserve(self, request: PaymentRequest, payment_id: UUID) -> tuple[bool, PaymentRecord]:
+    def get_or_reserve(
+        self, request: PaymentRequest, payment_id: UUID
+    ) -> tuple[bool, PaymentRecord]:
         key = (request.wallet_id, request.idempotency_key)
         with self._lock:
             if key in self._by_key:
                 return False, self._by_key[key]
-            record = PaymentRecord(payment_id, request.fingerprint(), PaymentStatus.INITIATED)
+            record = PaymentRecord(
+                payment_id, request.fingerprint(), PaymentStatus.INITIATED
+            )
             self._by_key[key] = record
             self._by_id[payment_id] = record
             return True, record
@@ -133,15 +147,17 @@ class FakeIdempotencyStore:
             for payment_id, record in self._by_id.items():
                 if record.status is PaymentStatus.UNKNOWN:
                     wallet_id, _, amount, fee = record.fingerprint
-                    items.append(UnknownItem(
-                        payment_id=payment_id,
-                        payment_ref=f"PAY-{payment_id}",
-                        wallet_id=wallet_id,
-                        amount=amount,
-                        fee=fee,
-                        unknown_since=self._unknown_since[payment_id],
-                        retry_count=self._retries[payment_id],
-                    ))
+                    items.append(
+                        UnknownItem(
+                            payment_id=payment_id,
+                            payment_ref=f"PAY-{payment_id}",
+                            wallet_id=wallet_id,
+                            amount=amount,
+                            fee=fee,
+                            unknown_since=self._unknown_since[payment_id],
+                            retry_count=self._retries[payment_id],
+                        )
+                    )
             return items
 
     def save_retry(self, payment_id: UUID, retry_count: int) -> None:
@@ -162,7 +178,9 @@ class FakeRefundStore:
         return self._payments[payment_id]
 
     def find_for_payment(self, payment_id: UUID) -> RefundRequest | None:
-        return next((r for r in self._refunds.values() if r.payment_id == payment_id), None)
+        return next(
+            (r for r in self._refunds.values() if r.payment_id == payment_id), None
+        )
 
     def get(self, refund_id: UUID) -> RefundRequest:
         return self._refunds[refund_id]

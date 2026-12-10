@@ -25,7 +25,12 @@ def upgrade() -> None:
         sa.Column("protocol", sa.String(30), nullable=False),
         sa.Column("adapter_key", sa.String(60), nullable=False),
         sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.func.now(),
+            nullable=False,
+        ),
     )
 
     op.create_table(
@@ -39,12 +44,22 @@ def upgrade() -> None:
         ),
         sa.Column("code", sa.String(60), nullable=False),
         sa.Column("name", sa.String(120), nullable=False),
-        sa.Column("min_amount", sa.Numeric(18, 2), nullable=False, server_default="0.00"),
+        sa.Column(
+            "min_amount", sa.Numeric(18, 2), nullable=False, server_default="0.00"
+        ),
         sa.Column("max_amount", sa.Numeric(18, 2), nullable=False),
         sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.func.now(),
+            nullable=False,
+        ),
         sa.UniqueConstraint("biller_id", "code", name="uq_biller_services_biller_code"),
-        sa.CheckConstraint("min_amount >= 0 AND max_amount >= min_amount", name="ck_biller_services_limits"),
+        sa.CheckConstraint(
+            "min_amount >= 0 AND max_amount >= min_amount",
+            name="ck_biller_services_limits",
+        ),
     )
 
     op.create_table(
@@ -58,8 +73,12 @@ def upgrade() -> None:
         ),
         sa.Column("field_name", sa.String(80), nullable=False),
         sa.Column("field_type", sa.String(30), nullable=False, server_default="string"),
-        sa.Column("is_required", sa.Boolean(), nullable=False, server_default=sa.true()),
-        sa.UniqueConstraint("service_id", "field_name", name="uq_biller_fields_service_name"),
+        sa.Column(
+            "is_required", sa.Boolean(), nullable=False, server_default=sa.true()
+        ),
+        sa.UniqueConstraint(
+            "service_id", "field_name", name="uq_biller_fields_service_name"
+        ),
     )
 
     op.create_table(
@@ -72,11 +91,23 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("event_id", sa.String(120), nullable=False),
-        sa.Column("payment_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("payments.payment_id"), nullable=True),
+        sa.Column(
+            "payment_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("payments.payment_id"),
+            nullable=True,
+        ),
         sa.Column("payload", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
         sa.Column("processing_status", sa.String(30), nullable=False),
-        sa.Column("received_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
-        sa.UniqueConstraint("biller_id", "event_id", name="uq_biller_callbacks_biller_event"),
+        sa.Column(
+            "received_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.func.now(),
+            nullable=False,
+        ),
+        sa.UniqueConstraint(
+            "biller_id", "event_id", name="uq_biller_callbacks_biller_event"
+        ),
         sa.CheckConstraint(
             "processing_status IN ('PROCESSED','DUPLICATE_IGNORED','FAILED')",
             name="ck_biller_callbacks_status",

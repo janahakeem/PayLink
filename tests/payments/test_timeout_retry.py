@@ -29,12 +29,15 @@ def make_request() -> PaymentRequest:
 def build(biller: FakeBiller):
     wallet = FakeWallet(Decimal("10000.00"))
     store = FakeIdempotencyStore()
-    service = PaymentService(store=store, wallet=wallet, biller=biller, clock=lambda: T0)
+    service = PaymentService(
+        store=store, wallet=wallet, biller=biller, clock=lambda: T0
+    )
     recovery = RecoveryService(store=store, wallet=wallet, biller=biller)
     return wallet, store, service, recovery
 
 
 # Pure rules
+
 
 def test_no_answer_after_12_seconds_is_timeout():
     assert is_timed_out(T0, T0 + timedelta(seconds=12)) is True
@@ -64,6 +67,7 @@ def test_no_retry_after_three_attempts():
 
 
 # Hard case 2: slow biller
+
 
 def test_hard_case_2_slow_biller_keeps_money_held_and_never_resends():
     biller = FakeBiller(BillerOutcome.TIMEOUT)

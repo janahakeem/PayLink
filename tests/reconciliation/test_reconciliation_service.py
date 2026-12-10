@@ -64,11 +64,7 @@ def build(payments: list[PaymentSnapshot]):
 
 
 def test_valid_file_reconciles_resolves_unknown_and_saves_report():
-    csv_text = (
-        "PL-1,350.00,2026-12-10\n"
-        "PL-2,120.00,2026-12-10\n"
-        "TOTAL,2,470.00\n"
-    )
+    csv_text = "PL-1,350.00,2026-12-10\n" "PL-2,120.00,2026-12-10\n" "TOTAL,2,470.00\n"
     service, reader, resolver, store = build(
         [
             PaymentSnapshot("PL-1", Decimal("350.00"), "COMPLETED"),

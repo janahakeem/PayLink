@@ -14,7 +14,10 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("payments", sa.Column("unknown_since", sa.DateTime(timezone=True), nullable=True))
+    op.add_column(
+        "payments",
+        sa.Column("unknown_since", sa.DateTime(timezone=True), nullable=True),
+    )
     op.create_check_constraint(
         "ck_payments_unknown_since",
         "payments",

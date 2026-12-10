@@ -27,8 +27,14 @@ class DispatchingPaymentNotifier:
     def __init__(self, dispatcher: NotificationDispatcher) -> None:
         self._dispatcher = dispatcher
 
-    def payment_finished(self, customer_id: UUID, payment_id: UUID,
-                         outcome: FinalOutcome, amount: Decimal, reason: str) -> None:
+    def payment_finished(
+        self,
+        customer_id: UUID,
+        payment_id: UUID,
+        outcome: FinalOutcome,
+        amount: Decimal,
+        reason: str,
+    ) -> None:
         event = _EVENT[outcome]
         message = _TEMPLATE[event].format(amount=f"{amount:.2f}", reason=reason or "")
         for channel in (Channel.SMS, Channel.PUSH):

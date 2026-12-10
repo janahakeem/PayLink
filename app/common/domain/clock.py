@@ -13,7 +13,9 @@ class NaiveDatetimeError(ValueError):
 def require_aware(value: datetime) -> datetime:
     """Return value unchanged if it has a timezone, otherwise raise."""
     if value.tzinfo is None or value.utcoffset() is None:
-        raise NaiveDatetimeError("datetime must include a timezone, such as Africa/Cairo")
+        raise NaiveDatetimeError(
+            "datetime must include a timezone, such as Africa/Cairo"
+        )
     return value
 
 

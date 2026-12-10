@@ -25,8 +25,13 @@ _OUTCOME_EVENT = {
 
 
 class PaymentService:
-    def __init__(self, store: IdempotencyStore, wallet: WalletPort, biller: BillerPort,
-                 clock: Callable[[], datetime] | None = None) -> None:
+    def __init__(
+        self,
+        store: IdempotencyStore,
+        wallet: WalletPort,
+        biller: BillerPort,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
         self._store = store
         self._wallet = wallet
         self._biller = biller
@@ -43,7 +48,9 @@ class PaymentService:
             self._store.save_status(record.payment_id, status)
         return PaymentResult(record.payment_id, status)
 
-    def _answer_repeat(self, request: PaymentRequest, record: PaymentRecord) -> PaymentResult:
+    def _answer_repeat(
+        self, request: PaymentRequest, record: PaymentRecord
+    ) -> PaymentResult:
         if record.fingerprint != request.fingerprint():
             raise IdempotencyConflict("key reused with different payment details")
         if record.status is PaymentStatus.INITIATED:

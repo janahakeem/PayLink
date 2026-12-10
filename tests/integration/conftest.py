@@ -42,22 +42,32 @@ def make_wallet(engine):
         user_id, wallet_id = uuid.uuid4(), uuid.uuid4()
         tag = uuid.uuid4().hex[:20]
         with engine.begin() as conn:
-            conn.execute(text(
-                "INSERT INTO users (user_id, full_name, phone_number, national_id, "
-                "password_hash, role, verification_level, account_status) "
-                "VALUES (:u, 'Test User', :t, :t, 'x', 'CUSTOMER', 'BASIC', 'ACTIVE')"
-            ), {"u": user_id, "t": tag})
-            conn.execute(text(
-                "INSERT INTO wallets (wallet_id, user_id, currency, status) "
-                "VALUES (:w, :u, 'EGP', 'ACTIVE')"
-            ), {"w": wallet_id, "u": user_id})
+            conn.execute(
+                text(
+                    "INSERT INTO users (user_id, full_name, phone_number, national_id, "
+                    "password_hash, role, verification_level, account_status) "
+                    "VALUES (:u, 'Test User', :t, :t, 'x', 'CUSTOMER', 'BASIC', 'ACTIVE')"
+                ),
+                {"u": user_id, "t": tag},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO wallets (wallet_id, user_id, currency, status) "
+                    "VALUES (:w, :u, 'EGP', 'ACTIVE')"
+                ),
+                {"w": wallet_id, "u": user_id},
+            )
             if available:
-                conn.execute(text(
-                    "INSERT INTO ledger_entries (entry_id, wallet_id, entry_type, "
-                    "balance_type, amount, reference) "
-                    "VALUES (gen_random_uuid(), :w, 'TOPUP', 'AVAILABLE', :a, :r)"
-                ), {"w": wallet_id, "a": available, "r": f"SEED-{wallet_id}"})
+                conn.execute(
+                    text(
+                        "INSERT INTO ledger_entries (entry_id, wallet_id, entry_type, "
+                        "balance_type, amount, reference) "
+                        "VALUES (gen_random_uuid(), :w, 'TOPUP', 'AVAILABLE', :a, :r)"
+                    ),
+                    {"w": wallet_id, "a": available, "r": f"SEED-{wallet_id}"},
+                )
         return wallet_id
+
     return _make
 
 
@@ -72,8 +82,10 @@ def clean_payments(engine):
                 "reconciliation_reports, fee_promotions, audit_logs"
             )
         )
-        conn.execute(text(
-            "DELETE FROM wallets WHERE user_id NOT IN "
-            "(SELECT user_id FROM users WHERE role = 'SYSTEM')"
-        ))
+        conn.execute(
+            text(
+                "DELETE FROM wallets WHERE user_id NOT IN "
+                "(SELECT user_id FROM users WHERE role = 'SYSTEM')"
+            )
+        )
         conn.execute(text("DELETE FROM users WHERE role <> 'SYSTEM'"))
