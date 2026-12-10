@@ -2,7 +2,6 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import uuid4
 
-import pytest
 
 from app.common.domain.clock import CAIRO_TZ
 from app.payments.domain.idempotency import PaymentService
