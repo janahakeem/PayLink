@@ -4,6 +4,11 @@ from uuid import UUID
 from sqlalchemy.engine import Engine
 from app.common.errors import InsufficientFunds
 from app.common.errors import HoldNotFound
+from app.common.errors import WalletError
+from app.common.system_accounts import (
+    BILLER_SETTLEMENT_WALLET_ID,
+    FEE_INCOME_WALLET_ID,
+)
 
 
 class WalletService:
@@ -144,14 +149,57 @@ class WalletService:
                 )
 
     def capture(
-        self,
-        payment_ref: str,
-        biller_amount: Decimal,
-        fee_amount: Decimal,
+        self, payment_ref: str, biller_amount: Decimal, fee_amount: Decimal
     ) -> None:
-        """Turn the hold into a final charge: biller gets biller_amount, PayLink gets fee_amount."""
-        raise NotImplementedError
+        total = biller_amount + fee_amount
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT wallet_id, amount FROM ledger_entries "
+                    "WHERE reference = :r AND entry_type = 'HOLD' "
+                    "AND balance_type = 'HELD'"
+                ),
+                {"r": payment_ref},
+            ).first()
+            if row is None:
+                raise HoldNotFound(f"no hold for {payment_ref}")
+            wallet_id, held_amount = row
 
+            # Lock the wallet so capture/release cannot run twice at once
+            conn.execute(
+                text("SELECT 1 FROM wallets WHERE wallet_id = :w FOR UPDATE"),
+                {"w": wallet_id},
+            )
+            closed = conn.execute(
+                text(
+                    "SELECT 1 FROM ledger_entries WHERE reference = :r "
+                    "AND entry_type IN ('RELEASE', 'CAPTURE') LIMIT 1"
+                ),
+                {"r": payment_ref},
+            ).first()
+            if closed is not None:
+                raise HoldNotFound(f"hold {payment_ref} is already closed")
+
+            if total != held_amount:
+                raise WalletError(
+                    f"capture total {total} does not match held {held_amount}"
+                )
+
+            entries = [
+                (wallet_id, "CAPTURE", "HELD", -total),
+                (BILLER_SETTLEMENT_WALLET_ID, "CAPTURE", "AVAILABLE", biller_amount),
+            ]
+            if fee_amount != 0:
+                entries.append((FEE_INCOME_WALLET_ID, "FEE", "AVAILABLE", fee_amount))
+            for w, entry_type, balance_type, amount in entries:
+                conn.execute(
+                    text(
+                        "INSERT INTO ledger_entries (entry_id, wallet_id, entry_type, "
+                        "balance_type, amount, reference) "
+                        "VALUES (gen_random_uuid(), :w, :t, :b, :a, :r)"
+                    ),
+                    {"w": w, "t": entry_type, "b": balance_type, "a": amount, "r": payment_ref},
+                )
     def credit(
         self,
         wallet_id: UUID,
