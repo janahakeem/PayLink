@@ -65,7 +65,13 @@ def make_wallet(engine):
 def clean_payments(engine):
     yield
     with engine.begin() as conn:
-        conn.execute(text("TRUNCATE ledger_entries, payments"))
+        conn.execute(
+            text(
+                "TRUNCATE notifications, ledger_entries, payments, "
+                "reconciliation_differences, reconciliation_resolutions, "
+                "reconciliation_reports, fee_promotions, audit_logs"
+            )
+        )
         conn.execute(text(
             "DELETE FROM wallets WHERE user_id NOT IN "
             "(SELECT user_id FROM users WHERE role = 'SYSTEM')"

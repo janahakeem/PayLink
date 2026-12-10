@@ -9,7 +9,11 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from app.common.db import Base
-from app.accounts_wallet import models  # noqa
+from app.accounts_wallet import models  # noqa: F401
+from app.fees import models as _fees_models  # noqa: F401
+from app.notifications import models as _notifications_models  # noqa: F401
+from app.payments import models as _payments_models  # noqa: F401
+from app.reconciliation import models as _reconciliation_models  # noqa: F401
 
 # this is the Alembic Config object, which provides
 # access to the values within the .ini file in use.
