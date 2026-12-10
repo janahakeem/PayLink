@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from app.fees.domain.rounding import round_money
 
+
 class FixedFeeStrategy:
     """Fee rule that always charges the same configured amount."""
 

@@ -22,7 +22,9 @@ NOW = datetime(2026, 12, 10, 12, 0, tzinfo=CAIRO_TZ)
 
 
 def build(status=PaymentStatus.COMPLETED, wallet=None):
-    store = FakeRefundStore({PAYMENT: PaymentSnapshot(PAYMENT, WALLET, status, Decimal("350.00"))})
+    store = FakeRefundStore(
+        {PAYMENT: PaymentSnapshot(PAYMENT, WALLET, status, Decimal("350.00"))}
+    )
     wallet = wallet or FakeWallet()
     return RefundService(store, wallet, clock=lambda: NOW), store, wallet
 
@@ -53,7 +55,9 @@ def test_support_approval_credits_bill_amount_without_fee():
     refund = service.request(PAYMENT, "reason")
     decided = service.decide(refund.refund_id, SUPPORT, "SUPPORT", True, "APPROVED_OK")
     assert decided.status is RefundStatus.APPROVED
-    assert wallet.credits == [(WALLET, Decimal("350.00"), "REFUND", f"REFUND-{PAYMENT}")]
+    assert wallet.credits == [
+        (WALLET, Decimal("350.00"), "REFUND", f"REFUND-{PAYMENT}")
+    ]
     assert store.get_payment(PAYMENT).status is PaymentStatus.COMPLETED
 
 
@@ -68,7 +72,9 @@ def test_customer_cannot_approve():
 def test_rejection_moves_no_money():
     service, _, wallet = build()
     refund = service.request(PAYMENT, "reason")
-    decided = service.decide(refund.refund_id, SUPPORT, "SUPPORT", False, "NOT_ELIGIBLE")
+    decided = service.decide(
+        refund.refund_id, SUPPORT, "SUPPORT", False, "NOT_ELIGIBLE"
+    )
     assert decided.status is RefundStatus.REJECTED
     assert wallet.credits == []
 

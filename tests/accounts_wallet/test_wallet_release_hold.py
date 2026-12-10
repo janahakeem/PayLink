@@ -10,7 +10,9 @@ def test_release_hold_moves_held_back_to_available_and_is_idempotent(
     wallet_id = make_wallet(available=Decimal("500.00"))
     payment_ref = "PAY-TEST-RELEASE-001"
 
-    wallet_service.hold(wallet_id=wallet_id, amount=Decimal("200.00"), payment_ref=payment_ref)
+    wallet_service.hold(
+        wallet_id=wallet_id, amount=Decimal("200.00"), payment_ref=payment_ref
+    )
     assert wallet_service.get_balance(wallet_id) == {
         "available": Decimal("300.00"),
         "held": Decimal("200.00"),
@@ -57,10 +59,9 @@ def test_release_hold_moves_held_back_to_available_and_is_idempotent(
     assert release_rows == 2
     assert Decimal(str(net_reference_sum)) == Decimal("0.00")
 
+
 def test_release_hold_raises_error_when_hold_does_not_exist(
     wallet_service,
 ):
     with pytest.raises(HoldNotFound):
-        wallet_service.release_hold(
-            payment_ref="PAY-UNKNOWN-001"
-        )
+        wallet_service.release_hold(payment_ref="PAY-UNKNOWN-001")

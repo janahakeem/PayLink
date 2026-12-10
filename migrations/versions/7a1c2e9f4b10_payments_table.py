@@ -18,9 +18,19 @@ def upgrade() -> None:
     op.create_table(
         "payments",
         sa.Column("payment_id", postgresql.UUID(as_uuid=True), primary_key=True),
-        sa.Column("wallet_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("wallets.wallet_id"), nullable=False),
+        sa.Column(
+            "wallet_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("wallets.wallet_id"),
+            nullable=False,
+        ),
         sa.Column("service_id", postgresql.UUID(as_uuid=True), nullable=True),
-        sa.Column("agent_id", postgresql.UUID(as_uuid=True), sa.ForeignKey("users.user_id"), nullable=True),
+        sa.Column(
+            "agent_id",
+            postgresql.UUID(as_uuid=True),
+            sa.ForeignKey("users.user_id"),
+            nullable=True,
+        ),
         sa.Column("idempotency_key", sa.String(100), nullable=False),
         sa.Column("bill_reference", sa.String(100), nullable=False),
         sa.Column("amount", sa.Numeric(18, 2), nullable=False),
@@ -28,9 +38,21 @@ def upgrade() -> None:
         sa.Column("total_amount", sa.Numeric(18, 2), nullable=False),
         sa.Column("status", sa.String(30), nullable=False),
         sa.Column("retry_count", sa.Integer(), nullable=False, server_default="0"),
-        sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
-        sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
-        sa.UniqueConstraint("wallet_id", "idempotency_key", name="uq_payments_wallet_key"),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.func.now(),
+            nullable=False,
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.func.now(),
+            nullable=False,
+        ),
+        sa.UniqueConstraint(
+            "wallet_id", "idempotency_key", name="uq_payments_wallet_key"
+        ),
         sa.CheckConstraint(
             "status IN ('INITIATED','REJECTED','FUNDS_HELD','SENT_TO_BILLER',"
             "'COMPLETED','FAILED','UNKNOWN','REFUNDED')",
@@ -44,7 +66,11 @@ def upgrade() -> None:
     )
     # Holds and captures point at a payment. The baseline is not edited; this FK is added here.
     op.create_foreign_key(
-        "fk_ledger_payment", "ledger_entries", "payments", ["payment_id"], ["payment_id"]
+        "fk_ledger_payment",
+        "ledger_entries",
+        "payments",
+        ["payment_id"],
+        ["payment_id"],
     )
 
 

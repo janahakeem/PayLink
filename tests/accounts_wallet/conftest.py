@@ -33,10 +33,12 @@ def clean_db(engine):
     with engine.begin() as conn:
         # TRUNCATE is allowed; the append-only trigger only blocks UPDATE/DELETE
         conn.execute(text("TRUNCATE ledger_entries, audit_logs, account_blocks"))
-        conn.execute(text(
-            "DELETE FROM wallets WHERE user_id NOT IN "
-            "(SELECT user_id FROM users WHERE role = 'SYSTEM')"
-        ))
+        conn.execute(
+            text(
+                "DELETE FROM wallets WHERE user_id NOT IN "
+                "(SELECT user_id FROM users WHERE role = 'SYSTEM')"
+            )
+        )
         conn.execute(text("DELETE FROM users WHERE role <> 'SYSTEM'"))
 
 
@@ -48,6 +50,7 @@ def wallet_service(engine):
 @pytest.fixture
 def make_wallet(engine):
     """Create a customer + wallet, optionally with a starting available balance."""
+
     def _make(available: Decimal = Decimal("0.00")):
         user_id, wallet_id = uuid.uuid4(), uuid.uuid4()
         tag = uuid.uuid4().hex[:20]
@@ -77,4 +80,5 @@ def make_wallet(engine):
                     {"w": wallet_id, "a": available, "r": f"SEED-{wallet_id}"},
                 )
         return wallet_id
+
     return _make

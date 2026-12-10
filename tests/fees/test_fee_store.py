@@ -48,7 +48,9 @@ def test_builds_fee_calculator_from_database_rules(fee_store):
     calc = fee_store.build_calculator()
     paid_at = datetime(2026, 12, 10, 12, 0, tzinfo=CAIRO)
 
-    assert calc.calculate_fee("ElectroCo", Decimal("350.00"), paid_at) == Decimal("2.50")
+    assert calc.calculate_fee("ElectroCo", Decimal("350.00"), paid_at) == Decimal(
+        "2.50"
+    )
     assert calc.calculate_fee("TopUpNet", Decimal("100.00"), paid_at) == Decimal("1.50")
     assert calc.calculate_fee("NetCo", Decimal("250.00"), paid_at) == Decimal("4.00")
     assert calc.calculate_commission(Decimal("2.50")) == Decimal("1.00")
@@ -64,7 +66,9 @@ def test_updating_rule_changes_fee_without_redeploying(fee_store):
     )
 
     calc = fee_store.build_calculator()
-    assert calc.calculate_fee("ElectroCo", Decimal("350.00"), paid_at) == Decimal("3.75")
+    assert calc.calculate_fee("ElectroCo", Decimal("350.00"), paid_at) == Decimal(
+        "3.75"
+    )
 
 
 def test_setting_and_clearing_promotion_updates_calculator(fee_store):
@@ -90,7 +94,9 @@ def test_setting_new_promotion_replaces_previous_active_promotion(fee_store):
     fee_store.set_promotion("TopUpNet", date(2026, 12, 10), date(2026, 12, 20))
 
     calc = fee_store.build_calculator()
-    assert calc.calculate_fee("ElectroCo", Decimal("350.00"), paid_at) == Decimal("2.50")
+    assert calc.calculate_fee("ElectroCo", Decimal("350.00"), paid_at) == Decimal(
+        "2.50"
+    )
     assert calc.calculate_fee("TopUpNet", Decimal("100.00"), paid_at) == Decimal("0.00")
 
 

@@ -20,8 +20,12 @@ def test_capture_moves_money_to_biller_and_fee(wallet_service, make_wallet):
         "available": Decimal("147.50"),
         "held": Decimal("0.00"),
     }
-    assert wallet_service.get_balance(BILLER_SETTLEMENT_WALLET_ID)["available"] == Decimal("350.00")
-    assert wallet_service.get_balance(FEE_INCOME_WALLET_ID)["available"] == Decimal("2.50")
+    assert wallet_service.get_balance(BILLER_SETTLEMENT_WALLET_ID)[
+        "available"
+    ] == Decimal("350.00")
+    assert wallet_service.get_balance(FEE_INCOME_WALLET_ID)["available"] == Decimal(
+        "2.50"
+    )
 
 
 def test_capture_entries_sum_to_zero(wallet_service, make_wallet, engine):

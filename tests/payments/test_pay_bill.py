@@ -24,19 +24,29 @@ WALLET = uuid4()
 PAID_AT = datetime(2026, 12, 10, 10, 0, tzinfo=CAIRO_TZ)
 
 
-def build(outcome=BillerOutcome.CONFIRMED, available=Decimal("10000.00"),
-          fee=Decimal("2.50"), fees=None):
+def build(
+    outcome=BillerOutcome.CONFIRMED,
+    available=Decimal("10000.00"),
+    fee=Decimal("2.50"),
+    fees=None,
+):
     wallet = FakeWallet(available)
     biller = FakeBiller(outcome)
     notifier = FakeNotifier()
     quoter = fees or FakeFeeQuoter(fee)
-    payments = PaymentService(store=FakeIdempotencyStore(), wallet=wallet,
-                              biller=biller, clock=lambda: PAID_AT)
+    payments = PaymentService(
+        store=FakeIdempotencyStore(),
+        wallet=wallet,
+        biller=biller,
+        clock=lambda: PAID_AT,
+    )
     return PayBillService(payments, quoter, notifier), wallet, biller, quoter, notifier
 
 
 def command(key="k-1", amount=Decimal("350.00"), paid_at=PAID_AT):
-    return PayBillCommand(CUSTOMER, WALLET, "ElectroCo", "METER-1", amount, key, paid_at)
+    return PayBillCommand(
+        CUSTOMER, WALLET, "ElectroCo", "METER-1", amount, key, paid_at
+    )
 
 
 def test_fee_comes_from_fee_calculator_and_total_is_held():

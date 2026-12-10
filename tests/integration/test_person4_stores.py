@@ -31,7 +31,9 @@ def test_seeded_fee_rules_work_and_update_in_postgres(session_factory):
     paid_at = datetime(2026, 12, 10, 12, 0, tzinfo=CAIRO_TZ)
 
     calc = store.build_calculator()
-    assert calc.calculate_fee("ElectroCo", Decimal("350.00"), paid_at) == Decimal("2.50")
+    assert calc.calculate_fee("ElectroCo", Decimal("350.00"), paid_at) == Decimal(
+        "2.50"
+    )
     assert calc.calculate_fee("TopUpNet", Decimal("100.00"), paid_at) == Decimal("1.50")
     assert calc.calculate_fee("NetCo", Decimal("250.00"), paid_at) == Decimal("4.00")
 

@@ -172,7 +172,9 @@ class WalletService:
             if fee_amount != 0:
                 entries.append((FEE_INCOME_WALLET_ID, "FEE", "AVAILABLE", fee_amount))
             for w, entry_type, balance_type, amount in entries:
-                self._insert_entry(conn, w, entry_type, balance_type, amount, payment_ref)
+                self._insert_entry(
+                    conn, w, entry_type, balance_type, amount, payment_ref
+                )
 
     def credit(
         self,

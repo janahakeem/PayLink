@@ -61,11 +61,15 @@ class RefundStore(Protocol):
 
 
 class RefundWallet(Protocol):
-    def credit(self, wallet_id: UUID, amount: Decimal, reason: str, reference: str) -> None: ...
+    def credit(
+        self, wallet_id: UUID, amount: Decimal, reason: str, reference: str
+    ) -> None: ...
 
 
 class RefundService:
-    def __init__(self, store: RefundStore, wallet: RefundWallet, clock: Callable[[], datetime]) -> None:
+    def __init__(
+        self, store: RefundStore, wallet: RefundWallet, clock: Callable[[], datetime]
+    ) -> None:
         self._store = store
         self._wallet = wallet
         self._clock = clock
@@ -76,12 +80,20 @@ class RefundService:
             raise RefundNotAllowed("only a Completed payment can be refunded")
         if self._store.find_for_payment(payment_id) is not None:
             raise RefundNotAllowed("this payment already has a refund request")
-        refund = RefundRequest(uuid4(), payment_id, reason, RefundStatus.PENDING, self._clock())
+        refund = RefundRequest(
+            uuid4(), payment_id, reason, RefundStatus.PENDING, self._clock()
+        )
         self._store.save(refund)
         return refund
 
-    def decide(self, refund_id: UUID, approver_id: UUID, approver_role: str,
-               approve: bool, reason_code: str) -> RefundRequest:
+    def decide(
+        self,
+        refund_id: UUID,
+        approver_id: UUID,
+        approver_role: str,
+        approve: bool,
+        reason_code: str,
+    ) -> RefundRequest:
         if approver_role != APPROVER_ROLE:
             raise NotAuthorised("only support employees can decide refunds")
         refund = self._store.get(refund_id)
@@ -89,8 +101,12 @@ class RefundService:
             raise RefundNotAllowed("this refund request was already decided")
         if approve:
             payment = self._store.get_payment(refund.payment_id)
-            self._wallet.credit(payment.wallet_id, payment.amount, "REFUND",
-                                f"REFUND-{refund.payment_id}")
+            self._wallet.credit(
+                payment.wallet_id,
+                payment.amount,
+                "REFUND",
+                f"REFUND-{refund.payment_id}",
+            )
             refund.status = RefundStatus.APPROVED
         else:
             refund.status = RefundStatus.REJECTED

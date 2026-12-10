@@ -13,7 +13,9 @@ def load_notification_config(path: Path = DEFAULT_PATH) -> dict[str, Any]:
         return json.load(file)
 
 
-def build_retry_policy(config: dict[str, Any], profile: str = "production") -> RetryPolicy:
+def build_retry_policy(
+    config: dict[str, Any], profile: str = "production"
+) -> RetryPolicy:
     profiles = config["retry_delays_ms"]
     if profile not in profiles:
         raise ValueError(f"Unknown notification profile: {profile}")

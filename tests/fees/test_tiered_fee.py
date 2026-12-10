@@ -12,6 +12,7 @@ def test_tiered_fee_at_threshold_uses_lower_fee() -> None:
 
     assert strategy.calculate(Decimal("200.00")) == Decimal("2.00")
 
+
 def test_tiered_fee_above_threshold_uses_higher_fee() -> None:
     strategy = TieredFeeStrategy(
         threshold=Decimal("200.00"),

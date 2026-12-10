@@ -15,7 +15,9 @@ class SqlIdempotencyStore:
     def __init__(self, session_factory) -> None:
         self._session_factory = session_factory
 
-    def get_or_reserve(self, request: PaymentRequest, payment_id: UUID) -> tuple[bool, PaymentRecord]:
+    def get_or_reserve(
+        self, request: PaymentRequest, payment_id: UUID
+    ) -> tuple[bool, PaymentRecord]:
         with self._session_factory() as session:
             inserted = session.execute(
                 insert(Payment)
@@ -34,20 +36,31 @@ class SqlIdempotencyStore:
             ).scalar_one_or_none()
             if inserted is not None:
                 session.commit()
-                return True, PaymentRecord(payment_id, request.fingerprint(), PaymentStatus.INITIATED)
+                return True, PaymentRecord(
+                    payment_id, request.fingerprint(), PaymentStatus.INITIATED
+                )
             row = session.execute(
                 select(Payment).where(
                     Payment.wallet_id == request.wallet_id,
                     Payment.idempotency_key == request.idempotency_key,
                 )
             ).scalar_one()
-            fingerprint = (row.wallet_id, row.bill_reference, row.amount, row.service_fee)
-            return False, PaymentRecord(row.payment_id, fingerprint, PaymentStatus(row.status))
+            fingerprint = (
+                row.wallet_id,
+                row.bill_reference,
+                row.amount,
+                row.service_fee,
+            )
+            return False, PaymentRecord(
+                row.payment_id, fingerprint, PaymentStatus(row.status)
+            )
 
     def save_status(self, payment_id: UUID, status: PaymentStatus) -> None:
         with self._session_factory() as session:
             session.execute(
-                update(Payment).where(Payment.payment_id == payment_id).values(status=status.value)
+                update(Payment)
+                .where(Payment.payment_id == payment_id)
+                .values(status=status.value)
             )
             session.commit()
 
@@ -62,9 +75,13 @@ class SqlIdempotencyStore:
 
     def list_unknown(self) -> list[UnknownItem]:
         with self._session_factory() as session:
-            rows = session.execute(
-                select(Payment).where(Payment.status == PaymentStatus.UNKNOWN.value)
-            ).scalars().all()
+            rows = (
+                session.execute(
+                    select(Payment).where(Payment.status == PaymentStatus.UNKNOWN.value)
+                )
+                .scalars()
+                .all()
+            )
             return [
                 UnknownItem(
                     payment_id=row.payment_id,
@@ -81,6 +98,8 @@ class SqlIdempotencyStore:
     def save_retry(self, payment_id: UUID, retry_count: int) -> None:
         with self._session_factory() as session:
             session.execute(
-                update(Payment).where(Payment.payment_id == payment_id).values(retry_count=retry_count)
+                update(Payment)
+                .where(Payment.payment_id == payment_id)
+                .values(retry_count=retry_count)
             )
             session.commit()

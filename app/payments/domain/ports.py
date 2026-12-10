@@ -87,17 +87,23 @@ class WalletPort(Protocol):
 
     def release_hold(self, payment_ref: str) -> None: ...
 
-    def capture(self, payment_ref: str, biller_amount: Decimal, fee_amount: Decimal) -> None: ...
+    def capture(
+        self, payment_ref: str, biller_amount: Decimal, fee_amount: Decimal
+    ) -> None: ...
 
 
 class BillerPort(Protocol):
-    def send(self, payment_ref: str, bill_reference: str, amount: Decimal) -> BillerOutcome: ...
+    def send(
+        self, payment_ref: str, bill_reference: str, amount: Decimal
+    ) -> BillerOutcome: ...
 
     def query(self, payment_ref: str) -> BillerOutcome: ...
 
 
 class IdempotencyStore(Protocol):
-    def get_or_reserve(self, request: PaymentRequest, payment_id: UUID) -> tuple[bool, PaymentRecord]: ...
+    def get_or_reserve(
+        self, request: PaymentRequest, payment_id: UUID
+    ) -> tuple[bool, PaymentRecord]: ...
 
     def save_status(self, payment_id: UUID, status: PaymentStatus) -> None: ...
 
@@ -111,11 +117,19 @@ class IdempotencyStore(Protocol):
 class FeeQuoter(Protocol):
     """Satisfied by app.fees.domain.fee_calculator.FeeCalculator as it is."""
 
-    def calculate_fee(self, biller: str, amount: Decimal, paid_at: datetime) -> Decimal: ...
+    def calculate_fee(
+        self, biller: str, amount: Decimal, paid_at: datetime
+    ) -> Decimal: ...
 
 
 class PaymentNotifier(Protocol):
     """Port for notifications. The real adapter is written once dispatcher.py is shared."""
 
-    def payment_finished(self, customer_id: UUID, payment_id: UUID,
-                         outcome: FinalOutcome, amount: Decimal, reason: str) -> None: ...
+    def payment_finished(
+        self,
+        customer_id: UUID,
+        payment_id: UUID,
+        outcome: FinalOutcome,
+        amount: Decimal,
+        reason: str,
+    ) -> None: ...

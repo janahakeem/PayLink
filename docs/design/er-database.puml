@@ -40,10 +40,11 @@ entity "Ledger_Entries" as ledger {
 entity "Billers" as billers {
     * biller_id : UUID <<PK>>
     --
-    name : VARCHAR(100) NOT NULL
-    service_type : VARCHAR(30) NOT NULL
+    code : VARCHAR(50) NOT NULL UNIQUE
+    name : VARCHAR(120) NOT NULL
     protocol : VARCHAR(30) NOT NULL
-    status : VARCHAR(20) NOT NULL
+    adapter_key : VARCHAR(60) NOT NULL
+    is_active : BOOLEAN NOT NULL
     created_at : TIMESTAMP NOT NULL
 }
 
@@ -51,18 +52,39 @@ entity "Biller_Services" as services {
     * service_id : UUID <<PK>>
     --
     biller_id : UUID <<FK>> NOT NULL
-    service_name : VARCHAR(100) NOT NULL
-    required_fields : JSON NOT NULL
+    code : VARCHAR(60) NOT NULL
+    name : VARCHAR(120) NOT NULL
     min_amount : DECIMAL(18,2) NOT NULL
     max_amount : DECIMAL(18,2) NOT NULL
-    status : VARCHAR(20) NOT NULL
+    is_active : BOOLEAN NOT NULL
+    created_at : TIMESTAMP NOT NULL
+}
+
+entity "Biller_Required_Fields" as required_fields {
+    * field_id : UUID <<PK>>
+    --
+    service_id : UUID <<FK>> NOT NULL
+    field_name : VARCHAR(80) NOT NULL
+    field_type : VARCHAR(30) NOT NULL
+    is_required : BOOLEAN NOT NULL
+}
+
+entity "Biller_Callbacks" as callbacks {
+    * callback_id : UUID <<PK>>
+    --
+    biller_id : UUID <<FK>> NOT NULL
+    event_id : VARCHAR(120) NOT NULL
+    payment_id : UUID <<FK>> NULL
+    payload : JSONB NOT NULL
+    processing_status : VARCHAR(30) NOT NULL
+    received_at : TIMESTAMP NOT NULL
 }
 
 entity "Payments" as payments {
     * payment_id : UUID <<PK>>
     --
     wallet_id : UUID <<FK>> NOT NULL
-    service_id : UUID <<FK>> NOT NULL
+    service_id : UUID <<FK>> NULL
     agent_id : UUID <<FK>> NULL
     idempotency_key : VARCHAR(100) NOT NULL
     bill_reference : VARCHAR(100) NOT NULL
@@ -131,7 +153,10 @@ wallets ||--o{ payments : "funds"
 
 ' Biller and Service Relationships
 billers ||--o{ services : "provides"
+services ||--o{ required_fields : "requires"
 services ||--o{ payments : "receives"
+billers ||--o{ callbacks : "receives"
+payments |o--o{ callbacks : "updates"
 
 ' Payment Financial Records
 payments |o--o{ ledger : "generates"

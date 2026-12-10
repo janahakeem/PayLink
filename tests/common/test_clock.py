@@ -33,6 +33,7 @@ def test_utc_late_evening_is_next_day_in_cairo():
 def test_promotion_includes_first_and_last_day_in_cairo():
     start = end = None
     from datetime import date
+
     start, end = date(2026, 12, 10), date(2026, 12, 20)
     first = datetime(2026, 12, 10, 0, 0, tzinfo=CAIRO)
     last = datetime(2026, 12, 20, 23, 59, 59, tzinfo=CAIRO)
@@ -42,6 +43,7 @@ def test_promotion_includes_first_and_last_day_in_cairo():
 
 def test_promotion_excludes_days_just_outside():
     from datetime import date
+
     start, end = date(2026, 12, 10), date(2026, 12, 20)
     before = datetime(2026, 12, 9, 23, 59, 59, tzinfo=CAIRO)
     after = datetime(2026, 12, 21, 0, 0, 0, tzinfo=CAIRO)

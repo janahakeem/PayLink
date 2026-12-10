@@ -22,6 +22,7 @@ def test_new_notification_is_pending_with_zero_attempts():
     assert n.status == DeliveryStatus.PENDING
     assert n.attempt_count == 0
 
+
 def test_recording_a_failed_attempt_increments_count_and_keeps_pending():
     n = make_notification()
     n.record_failed_attempt("provider down")
@@ -29,12 +30,14 @@ def test_recording_a_failed_attempt_increments_count_and_keeps_pending():
     assert n.status == DeliveryStatus.PENDING
     assert n.last_failure_reason == "provider down"
 
+
 def test_mark_delivered_counts_the_successful_attempt():
     n = make_notification()
     n.record_failed_attempt("timeout")
     n.mark_delivered()
     assert n.status == DeliveryStatus.DELIVERED
     assert n.attempt_count == 2
+
 
 def test_mark_undelivered_sets_final_status():
     n = make_notification()

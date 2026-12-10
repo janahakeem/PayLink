@@ -3,12 +3,19 @@
 from datetime import datetime
 
 from app.payments.domain.lifecycle import PaymentStatus, transition
-from app.payments.domain.ports import BillerOutcome, BillerPort, IdempotencyStore, WalletPort
+from app.payments.domain.ports import (
+    BillerOutcome,
+    BillerPort,
+    IdempotencyStore,
+    WalletPort,
+)
 from app.payments.domain.retry_policy import next_retry_due
 
 
 class RecoveryService:
-    def __init__(self, store: IdempotencyStore, wallet: WalletPort, biller: BillerPort) -> None:
+    def __init__(
+        self, store: IdempotencyStore, wallet: WalletPort, biller: BillerPort
+    ) -> None:
         self._store = store
         self._wallet = wallet
         self._biller = biller
