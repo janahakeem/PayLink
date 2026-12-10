@@ -21,7 +21,7 @@ class SqlIdempotencyStore:
                 insert(Payment)
                 .values(
                     payment_id=payment_id,
-                    wallet_id=UUID(request.wallet_id),
+                    wallet_id=request.wallet_id,
                     idempotency_key=request.idempotency_key,
                     bill_reference=request.bill_reference,
                     amount=request.amount,
@@ -37,11 +37,11 @@ class SqlIdempotencyStore:
                 return True, PaymentRecord(payment_id, request.fingerprint(), PaymentStatus.INITIATED)
             row = session.execute(
                 select(Payment).where(
-                    Payment.wallet_id == UUID(request.wallet_id),
+                    Payment.wallet_id == request.wallet_id,
                     Payment.idempotency_key == request.idempotency_key,
                 )
             ).scalar_one()
-            fingerprint = (str(row.wallet_id), row.bill_reference, row.amount, row.service_fee)
+            fingerprint = (row.wallet_id, row.bill_reference, row.amount, row.service_fee)
             return False, PaymentRecord(row.payment_id, fingerprint, PaymentStatus(row.status))
 
     def save_status(self, payment_id: UUID, status: PaymentStatus) -> None:
@@ -69,7 +69,7 @@ class SqlIdempotencyStore:
                 UnknownItem(
                     payment_id=row.payment_id,
                     payment_ref=f"PAY-{row.payment_id}",
-                    wallet_id=str(row.wallet_id),
+                    wallet_id=row.wallet_id,
                     amount=row.amount,
                     fee=row.service_fee,
                     unknown_since=row.unknown_since,

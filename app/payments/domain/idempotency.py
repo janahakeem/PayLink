@@ -3,13 +3,13 @@ from typing import Callable
 from uuid import uuid4
 
 from app.common.domain.clock import CAIRO_TZ
+from app.common.errors import InsufficientFunds
 from app.payments.domain.lifecycle import PaymentStatus, transition
 from app.payments.domain.ports import (
     BillerOutcome,
     BillerPort,
     IdempotencyConflict,
     IdempotencyStore,
-    InsufficientFunds,
     PaymentInProgress,
     PaymentRecord,
     PaymentRequest,
@@ -25,13 +25,8 @@ _OUTCOME_EVENT = {
 
 
 class PaymentService:
-    def __init__(
-        self,
-        store: IdempotencyStore,
-        wallet: WalletPort,
-        biller: BillerPort,
-        clock: Callable[[], datetime] | None = None,
-    ) -> None:
+    def __init__(self, store: IdempotencyStore, wallet: WalletPort, biller: BillerPort,
+                 clock: Callable[[], datetime] | None = None) -> None:
         self._store = store
         self._wallet = wallet
         self._biller = biller
@@ -53,7 +48,7 @@ class PaymentService:
             raise IdempotencyConflict("key reused with different payment details")
         if record.status is PaymentStatus.INITIATED:
             raise PaymentInProgress("first request with this key is still running")
-        return PaymentResult(record.payment_id, record.status)
+        return PaymentResult(record.payment_id, record.status, replayed=True)
 
     def _run(self, request: PaymentRequest, record: PaymentRecord) -> PaymentStatus:
         payment_ref = f"PAY-{record.payment_id}"

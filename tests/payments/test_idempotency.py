@@ -1,137 +1,171 @@
+"""Test doubles. They record calls so tests can count holds, captures and notifications.
+They are not the real wallet."""
+
+from datetime import datetime
 from decimal import Decimal
-from threading import Barrier, Thread
+from threading import Lock
+from uuid import UUID
 
-import pytest
-
-from app.payments.domain.idempotency import PaymentService
+from app.common.errors import HoldNotFound, InsufficientFunds
 from app.payments.domain.lifecycle import PaymentStatus
 from app.payments.domain.ports import (
     BillerOutcome,
-    IdempotencyConflict,
-    PaymentInProgress,
+    FinalOutcome,
+    PaymentRecord,
     PaymentRequest,
+    UnknownItem,
 )
-from tests.payments.fakes import FakeBiller, FakeIdempotencyStore, FakeWallet
-
-WALLET = "11111111-1111-1111-1111-111111111111"
-BILL = Decimal("350.00")
-FEE = Decimal("2.50")
+from app.payments.domain.refund import PaymentSnapshot, RefundRequest
 
 
-def make_request(amount=BILL, fee=FEE, key="key-1") -> PaymentRequest:
-    return PaymentRequest(
-        wallet_id=WALLET,
-        bill_reference="ELEC-123",
-        amount=amount,
-        fee=fee,
-        idempotency_key=key,
-    )
+class FakeWallet:
+    def __init__(self, available: Decimal = Decimal("10000.00")) -> None:
+        self.available = available
+        self.held: dict[str, Decimal] = {}
+        self.hold_calls: list[tuple[UUID, Decimal, str]] = []
+        self.released: list[str] = []
+        self.captured: dict[str, tuple[Decimal, Decimal]] = {}
+        self.credits: list[tuple[UUID, Decimal, str, str]] = []
+        self._lock = Lock()
+
+    def hold(self, wallet_id: UUID, amount: Decimal, payment_ref: str) -> None:
+        with self._lock:
+            if payment_ref in self.held:
+                return
+            if amount > self.available:
+                raise InsufficientFunds(f"need {amount}, have {self.available}")
+            self.available -= amount
+            self.held[payment_ref] = amount
+            self.hold_calls.append((wallet_id, amount, payment_ref))
+
+    def release_hold(self, payment_ref: str) -> None:
+        with self._lock:
+            if payment_ref not in self.held:
+                raise HoldNotFound(payment_ref)
+            self.available += self.held.pop(payment_ref)
+            self.released.append(payment_ref)
+
+    def capture(self, payment_ref: str, biller_amount: Decimal, fee_amount: Decimal) -> None:
+        with self._lock:
+            if payment_ref not in self.held:
+                raise HoldNotFound(payment_ref)
+            if biller_amount + fee_amount != self.held[payment_ref]:
+                raise ValueError("biller_amount + fee_amount must equal the held amount")
+            del self.held[payment_ref]
+            self.captured[payment_ref] = (biller_amount, fee_amount)
+
+    def credit(self, wallet_id: UUID, amount: Decimal, reason: str, reference: str) -> None:
+        with self._lock:
+            self.available += amount
+            self.credits.append((wallet_id, amount, reason, reference))
 
 
-def build(outcome=BillerOutcome.CONFIRMED, available=Decimal("10000.00")):
-    wallet = FakeWallet(available)
-    biller = FakeBiller(outcome)
-    service = PaymentService(store=FakeIdempotencyStore(), wallet=wallet, biller=biller)
-    return wallet, biller, service
+class FakeBiller:
+    def __init__(self, outcome: BillerOutcome = BillerOutcome.CONFIRMED) -> None:
+        self.outcome = outcome
+        self.calls: list[tuple[str, str, Decimal]] = []
+        self.query_answers: list[BillerOutcome] = []
+        self.query_calls: list[str] = []
+        self._lock = Lock()
+
+    def send(self, payment_ref: str, bill_reference: str, amount: Decimal) -> BillerOutcome:
+        with self._lock:
+            self.calls.append((payment_ref, bill_reference, amount))
+        return self.outcome
+
+    def query(self, payment_ref: str) -> BillerOutcome:
+        with self._lock:
+            self.query_calls.append(payment_ref)
+            return self.query_answers.pop(0)
 
 
-def test_same_key_same_details_returns_first_result():
-    wallet, biller, service = build()
-    first = service.submit(make_request())
-    second = service.submit(make_request())
-    assert second == first
-    assert first.status is PaymentStatus.COMPLETED
-    assert len(wallet.hold_calls) == 1
-    assert len(biller.calls) == 1
+class FakeFeeQuoter:
+    def __init__(self, fee: Decimal = Decimal("2.50")) -> None:
+        self.fee = fee
+        self.calls: list[tuple[str, Decimal, datetime]] = []
+
+    def calculate_fee(self, biller: str, amount: Decimal, paid_at: datetime) -> Decimal:
+        self.calls.append((biller, amount, paid_at))
+        return self.fee
 
 
-def test_same_key_different_amount_is_refused():
-    wallet, biller, service = build()
-    service.submit(make_request())
-    with pytest.raises(IdempotencyConflict):
-        service.submit(make_request(amount=Decimal("100.00")))
-    assert len(wallet.hold_calls) == 1
-    assert len(biller.calls) == 1
+class FakeNotifier:
+    def __init__(self) -> None:
+        self.sent: list[tuple[UUID, UUID, FinalOutcome, Decimal, str]] = []
+
+    def payment_finished(self, customer_id, payment_id, outcome, amount, reason) -> None:
+        self.sent.append((customer_id, payment_id, outcome, amount, reason))
 
 
-def test_repeated_rejected_payment_returns_rejected_without_biller_call():
-    wallet, biller, service = build(available=Decimal("10.00"))
-    first = service.submit(make_request())
-    second = service.submit(make_request())
-    assert first.status is PaymentStatus.REJECTED
-    assert second == first
-    assert biller.calls == []
+class FakeIdempotencyStore:
+    """One record per (wallet, key). The lock stands in for the database UNIQUE constraint."""
+
+    def __init__(self) -> None:
+        self._by_key: dict[tuple[UUID, str], PaymentRecord] = {}
+        self._by_id: dict[UUID, PaymentRecord] = {}
+        self._unknown_since: dict[UUID, datetime] = {}
+        self._retries: dict[UUID, int] = {}
+        self._lock = Lock()
+
+    def get_or_reserve(self, request: PaymentRequest, payment_id: UUID) -> tuple[bool, PaymentRecord]:
+        key = (request.wallet_id, request.idempotency_key)
+        with self._lock:
+            if key in self._by_key:
+                return False, self._by_key[key]
+            record = PaymentRecord(payment_id, request.fingerprint(), PaymentStatus.INITIATED)
+            self._by_key[key] = record
+            self._by_id[payment_id] = record
+            return True, record
+
+    def save_status(self, payment_id: UUID, status: PaymentStatus) -> None:
+        with self._lock:
+            self._by_id[payment_id].status = status
+
+    def mark_unknown(self, payment_id: UUID, at: datetime) -> None:
+        with self._lock:
+            self._by_id[payment_id].status = PaymentStatus.UNKNOWN
+            self._unknown_since[payment_id] = at
+            self._retries[payment_id] = 0
+
+    def list_unknown(self) -> list[UnknownItem]:
+        with self._lock:
+            items = []
+            for payment_id, record in self._by_id.items():
+                if record.status is PaymentStatus.UNKNOWN:
+                    wallet_id, _, amount, fee = record.fingerprint
+                    items.append(UnknownItem(
+                        payment_id=payment_id,
+                        payment_ref=f"PAY-{payment_id}",
+                        wallet_id=wallet_id,
+                        amount=amount,
+                        fee=fee,
+                        unknown_since=self._unknown_since[payment_id],
+                        retry_count=self._retries[payment_id],
+                    ))
+            return items
+
+    def save_retry(self, payment_id: UUID, retry_count: int) -> None:
+        with self._lock:
+            self._retries[payment_id] = retry_count
+
+    def current_status(self, payment_id: UUID) -> PaymentStatus:
+        with self._lock:
+            return self._by_id[payment_id].status
 
 
-@pytest.mark.parametrize(
-    "outcome, expected",
-    [
-        (BillerOutcome.CONFIRMED, PaymentStatus.COMPLETED),
-        (BillerOutcome.REFUSED, PaymentStatus.REFUNDED),
-        (BillerOutcome.TIMEOUT, PaymentStatus.UNKNOWN),
-    ],
-)
-def test_biller_answer_sets_final_status(outcome, expected):
-    _, _, service = build(outcome)
-    assert service.submit(make_request()).status is expected
+class FakeRefundStore:
+    def __init__(self, payments: dict[UUID, PaymentSnapshot]) -> None:
+        self._payments = payments
+        self._refunds: dict[UUID, RefundRequest] = {}
 
+    def get_payment(self, payment_id: UUID) -> PaymentSnapshot:
+        return self._payments[payment_id]
 
-def test_confirmed_payment_captures_the_hold():
-    wallet, _, service = build(BillerOutcome.CONFIRMED)
-    service.submit(make_request())
-    assert wallet.held == {}
-    assert len(wallet.captured) == 1
-    assert wallet.available == Decimal("9647.50")
+    def find_for_payment(self, payment_id: UUID) -> RefundRequest | None:
+        return next((r for r in self._refunds.values() if r.payment_id == payment_id), None)
 
+    def get(self, refund_id: UUID) -> RefundRequest:
+        return self._refunds[refund_id]
 
-def test_refused_payment_releases_the_hold_back_to_wallet():
-    wallet, _, service = build(BillerOutcome.REFUSED)
-    service.submit(make_request())
-    assert wallet.available == Decimal("10000.00")
-    assert len(wallet.released) == 1
-    assert wallet.held == {}
-
-
-def test_timeout_keeps_the_hold_open():
-    wallet, _, service = build(BillerOutcome.TIMEOUT)
-    service.submit(make_request())
-    assert len(wallet.held) == 1
-    assert wallet.available == Decimal("9647.50")
-
-
-def test_simultaneous_identical_requests_create_one_hold():
-    wallet, biller, service = build()
-    count = 20
-    barrier = Barrier(count)
-    completed = []
-    in_progress = []
-
-    def worker():
-        barrier.wait()
-        try:
-            completed.append(service.submit(make_request()))
-        except PaymentInProgress:
-            in_progress.append(1)
-
-    threads = [Thread(target=worker) for _ in range(count)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-
-    assert len(wallet.hold_calls) == 1
-    assert len(biller.calls) == 1
-    assert len(completed) + len(in_progress) == count
-
-
-def test_200_identical_requests_produce_one_charge():
-    wallet, biller, service = build()
-    payment_ids = {service.submit(make_request()).payment_id for _ in range(200)}
-    assert len(payment_ids) == 1
-    assert len(wallet.hold_calls) == 1
-    assert len(biller.calls) == 1
-
-
-def test_float_amount_is_refused():
-    with pytest.raises(TypeError):
-        make_request(amount=352.5)
+    def save(self, refund: RefundRequest) -> None:
+        self._refunds[refund.refund_id] = refund

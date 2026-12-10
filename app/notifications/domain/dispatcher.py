@@ -16,6 +16,12 @@ class NotificationProvider(Protocol):
     def send(self, notification: Notification) -> None: ...
 
 
+class NotificationStore(Protocol):
+    """Port for persisting notification delivery outcomes."""
+
+    def save(self, notification: Notification) -> None: ...
+
+
 @dataclass(frozen=True)
 class RetryPolicy:
     """Delays between retries. Comes from config (production or test profile)."""
@@ -42,10 +48,21 @@ class NotificationDispatcher:
         providers: Mapping[Channel, NotificationProvider],
         policy: RetryPolicy,
         sleep: Callable[[timedelta], None] | None = None,
+        store: NotificationStore | None = None,
     ) -> None:
         self._providers = providers
         self._policy = policy
         self._sleep = sleep or (lambda delay: time.sleep(delay.total_seconds()))
+        self._store = store
+
+    def _persist(self, notification: Notification) -> None:
+        if self._store is None:
+            return
+        try:
+            self._store.save(notification)
+        except Exception:
+            # Persistence errors must never propagate and abort a completed payment.
+            return
 
     def deliver(self, notification: Notification) -> None:
         provider = self._providers[notification.channel]
@@ -57,9 +74,11 @@ class NotificationDispatcher:
                 notification.record_failed_attempt(str(error))
                 if retries_used >= self._policy.max_retries:
                     notification.mark_undelivered()
+                    self._persist(notification)
                     return
                 self._sleep(self._policy.delays[retries_used])
                 retries_used += 1
             else:
                 notification.mark_delivered()
+                self._persist(notification)
                 return
