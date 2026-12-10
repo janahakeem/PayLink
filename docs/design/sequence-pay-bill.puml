@@ -1,4 +1,4 @@
-@startuml
+@startuml PayBill
 title PayLink - Pay a Bill
 
 actor Customer
@@ -37,6 +37,7 @@ else [checks pass]
     Wallet --> PaymentProcessingService : FundsHeld
 
     PaymentProcessingService -> Payment : transitionTo(FUNDS_HELD, reasonCode)
+    PaymentProcessingService -> Payment : transitionTo(SENT_TO_BILLER, reasonCode)
     PaymentProcessingService -> BillerIntegration : pay(reference, totalAmount)
 
     alt [biller confirms]
@@ -52,6 +53,7 @@ else [checks pass]
         BillerIntegration --> PaymentProcessingService : refused
         PaymentProcessingService -> Payment : transitionTo(FAILED, reasonCode)
         PaymentProcessingService -> Wallet : release(totalAmount, payment)
+         PaymentProcessingService -> Payment : transitionTo(REFUNDED, reasonCode)
         PaymentProcessingService -> AuditRecord : Create failure record
         PaymentProcessingService -> Notification : Notify Failed
 

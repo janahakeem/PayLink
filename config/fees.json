@@ -1,4 +1,10 @@
 {
+   "billers": {
+    "ElectroCo": "electricity",
+    "AquaCo": "water",
+    "TopUpNet": "mobile_topup",
+    "NetCo": "internet"
+  },
   "electricity": {"type": "fixed", "fee": "2.50"},
   "water": {"type": "fixed", "fee": "2.50"},
   "mobile_topup": {"type": "percentage", "rate": "0.015", "minimum": "1.00"},
