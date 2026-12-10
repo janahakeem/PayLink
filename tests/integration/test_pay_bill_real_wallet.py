@@ -39,8 +39,7 @@ def test_real_hold_moves_money_and_unanswered_biller_keeps_it_held(session_facto
     assert wallet_service.get_balance(wallet_id) == {"available": Decimal("147.50"), "held": Decimal("352.50")}
 
 
-@pytest.mark.xfail(raises=NotImplementedError, strict=True,
-                   reason="member 1 has not implemented capture(); remove this marker when she merges it")
+
 def test_confirmed_payment_captures_the_hold(session_factory, wallet_service, make_wallet):
     wallet_id = make_wallet(available=Decimal("500.00"))
     result = service_for(session_factory, wallet_service, BillerOutcome.CONFIRMED).submit(request_for(wallet_id))
@@ -48,8 +47,7 @@ def test_confirmed_payment_captures_the_hold(session_factory, wallet_service, ma
     assert wallet_service.get_balance(wallet_id) == {"available": Decimal("147.50"), "held": Decimal("0.00")}
 
 
-@pytest.mark.xfail(raises=NotImplementedError, strict=True,
-                   reason="member 1 has not implemented release_hold(); remove this marker when she merges it")
+
 def test_refused_payment_releases_hold(session_factory, wallet_service, make_wallet):
     wallet_id = make_wallet(available=Decimal("500.00"))
     service_for(session_factory, wallet_service, BillerOutcome.REFUSED).submit(request_for(wallet_id))
