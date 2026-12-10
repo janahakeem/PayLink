@@ -18,7 +18,17 @@ class ReconciliationDifference:
 
 
 @dataclass(frozen=True)
+class ResolutionInstruction:
+    """Asks the payment module to move an Unknown payment to a final outcome."""
+
+    reference: str
+    target_status: str
+    reason_code: str
+
+
+@dataclass(frozen=True)
 class ReconciliationReport:
     file_status: SettlementFileStatus
     flag_reason: str | None = None
     differences: tuple[ReconciliationDifference, ...] = ()
+    instructions: tuple[ResolutionInstruction, ...] = ()

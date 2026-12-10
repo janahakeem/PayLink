@@ -6,6 +6,7 @@ from app.reconciliation.domain.report import (
     DifferenceType,
     ReconciliationDifference,
     ReconciliationReport,
+    ResolutionInstruction,
 )
 from app.reconciliation.domain.settlement_file import (
     SettlementFile,
@@ -13,7 +14,11 @@ from app.reconciliation.domain.settlement_file import (
 )
 
 COMPLETED = "COMPLETED"
+FAILED = "FAILED"
 UNKNOWN = "UNKNOWN"
+
+REASON_CONFIRMED = "SETTLEMENT_CONFIRMED"
+REASON_NOT_FOUND = "SETTLEMENT_NOT_FOUND"
 
 
 @dataclass(frozen=True)
@@ -29,8 +34,10 @@ class PaymentSnapshot:
 def reconcile(
     settlement: SettlementFile, payments: Sequence[PaymentSnapshot]
 ) -> ReconciliationReport:
-    """Compare a settlement file with PayLink's payments and list differences.
-    Never changes a payment: it only reports (Hard Case #7)."""
+    """Compare a settlement file with PayLink's payments.
+
+    Returns differences for support and instructions for Unknown payments. It
+    never changes a payment itself (Hard Case #7)."""
     if settlement.status != SettlementFileStatus.VALID:
         return ReconciliationReport(settlement.status, settlement.flag_reason)
 
@@ -78,6 +85,21 @@ def reconcile(
                 )
             )
 
+    lines_by_reference = {line.reference: line for line in settlement.lines}
+    instructions: list[ResolutionInstruction] = []
+    for payment in payments:
+        if payment.status != UNKNOWN:
+            continue
+        line = lines_by_reference.get(payment.reference)
+        if line is None:
+            instructions.append(
+                ResolutionInstruction(payment.reference, FAILED, REASON_NOT_FOUND)
+            )
+        elif line.amount == payment.amount:
+            instructions.append(
+                ResolutionInstruction(payment.reference, COMPLETED, REASON_CONFIRMED)
+            )
+
     return ReconciliationReport(
-        SettlementFileStatus.VALID, None, tuple(differences)
+        SettlementFileStatus.VALID, None, tuple(differences), tuple(instructions)
     )
