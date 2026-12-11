@@ -176,6 +176,8 @@ class WalletService:
                     conn, w, entry_type, balance_type, amount, payment_ref
                 )
 
+    _CREDIT_REASONS = {"TOPUP", "REFUND", "COMMISSION"}
+
     def credit(
         self,
         wallet_id: UUID,
@@ -183,8 +185,30 @@ class WalletService:
         reason: str,
         reference: str,
     ) -> None:
-        """Add money to available (top-up, refund, agent commission)."""
-        raise NotImplementedError
+        """Add money to available (top-up, refund, agent commission).
+
+        Idempotent: the same (wallet, reason, reference) is applied once.
+        """
+        if amount <= 0:
+            raise WalletError("credit amount must be positive")
+        if reason not in self._CREDIT_REASONS:
+            raise WalletError(f"unknown credit reason {reason}")
+        with self._engine.begin() as conn:
+            conn.execute(
+                text("SELECT 1 FROM wallets WHERE wallet_id = :w FOR UPDATE"),
+                {"w": wallet_id},
+            )
+            already = conn.execute(
+                text(
+                    "SELECT 1 FROM ledger_entries WHERE wallet_id = :w "
+                    "AND entry_type = :t AND balance_type = 'AVAILABLE' "
+                    "AND reference = :r"
+                ),
+                {"w": wallet_id, "t": reason, "r": reference},
+            ).first()
+            if already is not None:
+                return
+            self._insert_entry(conn, wallet_id, reason, "AVAILABLE", amount, reference)
 
     @staticmethod
     def _balance(conn, wallet_id: UUID) -> dict[str, Decimal]:
