@@ -1,3 +1,4 @@
+import json
 from decimal import Decimal
 from uuid import UUID
 
@@ -40,6 +41,7 @@ class WalletService:
                 self._insert_entry(
                     conn, wallet_id, "HOLD", balance_type, signed, payment_ref
                 )
+            self._audit_balance(conn, wallet_id, "HOLD", payment_ref)
 
     def release_hold(self, payment_ref: str) -> None:
         """Move the held amount back to available (failed payment)."""
@@ -115,6 +117,7 @@ class WalletService:
                 self._insert_entry(
                     conn, wallet_id, "RELEASE", balance_type, signed, payment_ref
                 )
+            self._audit_balance(conn, wallet_id, "RELEASE", payment_ref)
 
     def capture(
         self, payment_ref: str, biller_amount: Decimal, fee_amount: Decimal
@@ -166,6 +169,7 @@ class WalletService:
                 self._insert_entry(
                     conn, w, entry_type, balance_type, amount, payment_ref
                 )
+            self._audit_balance(conn, wallet_id, "CAPTURE", payment_ref)
 
     _CREDIT_REASONS = {"TOPUP", "REFUND", "COMMISSION"}
 
@@ -197,6 +201,7 @@ class WalletService:
             if already is not None:
                 return
             self._insert_entry(conn, wallet_id, reason, "AVAILABLE", amount, reference)
+            self._audit_balance(conn, wallet_id, "CREDIT", reference)
 
     @staticmethod
     def _balance(conn, wallet_id: UUID) -> dict[str, Decimal]:
@@ -239,4 +244,26 @@ class WalletService:
         conn.execute(
             text("SELECT 1 FROM wallets WHERE wallet_id = :w FOR UPDATE"),
             {"w": wallet_id},
+        )
+
+
+    @staticmethod
+    def _audit(conn, wallet_id: UUID, action: str, reason: str, after_state: dict) -> None:
+        """Append an audit record in the caller's transaction."""
+        conn.execute(
+            text(
+                "INSERT INTO audit_logs (audit_id, actor_id, actor_type, action, "
+                "entity_type, entity_id, reason, after_state) "
+                "VALUES (gen_random_uuid(), NULL, 'SYSTEM', :a, 'WALLET', :w, :r, "
+                "CAST(:s AS JSONB))"
+            ),
+            {"a": action, "w": wallet_id, "r": reason, "s": json.dumps(after_state)},
+        )
+
+    def _audit_balance(self, conn, wallet_id: UUID, action: str, reason: str) -> None:
+        """Audit with the wallet balance as it is after the money move."""
+        balance = self._balance(conn, wallet_id)
+        self._audit(
+            conn, wallet_id, action, reason,
+            {k: str(v) for k, v in balance.items()},
         )
