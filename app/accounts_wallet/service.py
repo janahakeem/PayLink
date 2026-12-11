@@ -1,3 +1,4 @@
+import json
 from decimal import Decimal
 from uuid import UUID
 
@@ -33,16 +34,14 @@ class WalletService:
         """
         with self._engine.begin() as conn:
             # Lock the wallet row so concurrent holds run one after the other
-            conn.execute(
-                text("SELECT 1 FROM wallets WHERE wallet_id = :w FOR UPDATE"),
-                {"w": wallet_id},
-            )
+            self._lock_wallet(conn, wallet_id)
             if self._balance(conn, wallet_id)["available"] < amount:
                 raise InsufficientFunds(f"wallet {wallet_id} cannot hold {amount}")
             for balance_type, signed in (("AVAILABLE", -amount), ("HELD", amount)):
                 self._insert_entry(
                     conn, wallet_id, "HOLD", balance_type, signed, payment_ref
                 )
+            self._audit_balance(conn, wallet_id, "HOLD", payment_ref)
 
     def release_hold(self, payment_ref: str) -> None:
         """Move the held amount back to available (failed payment)."""
@@ -76,10 +75,7 @@ class WalletService:
                 )
 
             # Serialize release operations for this wallet.
-            conn.execute(
-                text("SELECT 1 FROM wallets WHERE wallet_id = :w FOR UPDATE"),
-                {"w": wallet_id},
-            )
+            self._lock_wallet(conn, wallet_id)
 
             # If this payment was already released, do nothing.
             already_released = conn.execute(
@@ -121,6 +117,7 @@ class WalletService:
                 self._insert_entry(
                     conn, wallet_id, "RELEASE", balance_type, signed, payment_ref
                 )
+            self._audit_balance(conn, wallet_id, "RELEASE", payment_ref)
 
     def capture(
         self, payment_ref: str, biller_amount: Decimal, fee_amount: Decimal
@@ -145,10 +142,7 @@ class WalletService:
             wallet_id, held_amount = row
 
             # Lock the wallet so capture/release cannot run twice at once
-            conn.execute(
-                text("SELECT 1 FROM wallets WHERE wallet_id = :w FOR UPDATE"),
-                {"w": wallet_id},
-            )
+            self._lock_wallet(conn, wallet_id)
             closed = conn.execute(
                 text(
                     "SELECT 1 FROM ledger_entries WHERE reference = :r "
@@ -175,6 +169,9 @@ class WalletService:
                 self._insert_entry(
                     conn, w, entry_type, balance_type, amount, payment_ref
                 )
+            self._audit_balance(conn, wallet_id, "CAPTURE", payment_ref)
+
+    _CREDIT_REASONS = {"TOPUP", "REFUND", "COMMISSION"}
 
     def credit(
         self,
@@ -183,8 +180,28 @@ class WalletService:
         reason: str,
         reference: str,
     ) -> None:
-        """Add money to available (top-up, refund, agent commission)."""
-        raise NotImplementedError
+        """Add money to available (top-up, refund, agent commission).
+
+        Idempotent: the same (wallet, reason, reference) is applied once.
+        """
+        if amount <= 0:
+            raise WalletError("credit amount must be positive")
+        if reason not in self._CREDIT_REASONS:
+            raise WalletError(f"unknown credit reason {reason}")
+        with self._engine.begin() as conn:
+            self._lock_wallet(conn, wallet_id)
+            already = conn.execute(
+                text(
+                    "SELECT 1 FROM ledger_entries WHERE wallet_id = :w "
+                    "AND entry_type = :t AND balance_type = 'AVAILABLE' "
+                    "AND reference = :r"
+                ),
+                {"w": wallet_id, "t": reason, "r": reference},
+            ).first()
+            if already is not None:
+                return
+            self._insert_entry(conn, wallet_id, reason, "AVAILABLE", amount, reference)
+            self._audit_balance(conn, wallet_id, "CREDIT", reference)
 
     @staticmethod
     def _balance(conn, wallet_id: UUID) -> dict[str, Decimal]:
@@ -219,4 +236,34 @@ class WalletService:
                 "a": amount,
                 "r": reference,
             },
+        )
+
+    @staticmethod
+    def _lock_wallet(conn, wallet_id: UUID) -> None:
+        """Lock the wallet row until the transaction ends (serializes money moves)."""
+        conn.execute(
+            text("SELECT 1 FROM wallets WHERE wallet_id = :w FOR UPDATE"),
+            {"w": wallet_id},
+        )
+
+
+    @staticmethod
+    def _audit(conn, wallet_id: UUID, action: str, reason: str, after_state: dict) -> None:
+        """Append an audit record in the caller's transaction."""
+        conn.execute(
+            text(
+                "INSERT INTO audit_logs (audit_id, actor_id, actor_type, action, "
+                "entity_type, entity_id, reason, after_state) "
+                "VALUES (gen_random_uuid(), NULL, 'SYSTEM', :a, 'WALLET', :w, :r, "
+                "CAST(:s AS JSONB))"
+            ),
+            {"a": action, "w": wallet_id, "r": reason, "s": json.dumps(after_state)},
+        )
+
+    def _audit_balance(self, conn, wallet_id: UUID, action: str, reason: str) -> None:
+        """Audit with the wallet balance as it is after the money move."""
+        balance = self._balance(conn, wallet_id)
+        self._audit(
+            conn, wallet_id, action, reason,
+            {k: str(v) for k, v in balance.items()},
         )
