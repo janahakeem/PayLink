@@ -33,10 +33,7 @@ class WalletService:
         """
         with self._engine.begin() as conn:
             # Lock the wallet row so concurrent holds run one after the other
-            conn.execute(
-                text("SELECT 1 FROM wallets WHERE wallet_id = :w FOR UPDATE"),
-                {"w": wallet_id},
-            )
+            self._lock_wallet(conn, wallet_id)
             if self._balance(conn, wallet_id)["available"] < amount:
                 raise InsufficientFunds(f"wallet {wallet_id} cannot hold {amount}")
             for balance_type, signed in (("AVAILABLE", -amount), ("HELD", amount)):
@@ -76,10 +73,7 @@ class WalletService:
                 )
 
             # Serialize release operations for this wallet.
-            conn.execute(
-                text("SELECT 1 FROM wallets WHERE wallet_id = :w FOR UPDATE"),
-                {"w": wallet_id},
-            )
+            self._lock_wallet(conn, wallet_id)
 
             # If this payment was already released, do nothing.
             already_released = conn.execute(
@@ -145,10 +139,7 @@ class WalletService:
             wallet_id, held_amount = row
 
             # Lock the wallet so capture/release cannot run twice at once
-            conn.execute(
-                text("SELECT 1 FROM wallets WHERE wallet_id = :w FOR UPDATE"),
-                {"w": wallet_id},
-            )
+            self._lock_wallet(conn, wallet_id)
             closed = conn.execute(
                 text(
                     "SELECT 1 FROM ledger_entries WHERE reference = :r "
@@ -194,10 +185,7 @@ class WalletService:
         if reason not in self._CREDIT_REASONS:
             raise WalletError(f"unknown credit reason {reason}")
         with self._engine.begin() as conn:
-            conn.execute(
-                text("SELECT 1 FROM wallets WHERE wallet_id = :w FOR UPDATE"),
-                {"w": wallet_id},
-            )
+            self._lock_wallet(conn, wallet_id)
             already = conn.execute(
                 text(
                     "SELECT 1 FROM ledger_entries WHERE wallet_id = :w "
@@ -243,4 +231,12 @@ class WalletService:
                 "a": amount,
                 "r": reference,
             },
+        )
+
+    @staticmethod
+    def _lock_wallet(conn, wallet_id: UUID) -> None:
+        """Lock the wallet row until the transaction ends (serializes money moves)."""
+        conn.execute(
+            text("SELECT 1 FROM wallets WHERE wallet_id = :w FOR UPDATE"),
+            {"w": wallet_id},
         )
