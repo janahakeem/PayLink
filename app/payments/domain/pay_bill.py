@@ -13,6 +13,7 @@ from app.common.domain.clock import require_aware
 from app.payments.domain.idempotency import PaymentService
 from app.payments.domain.lifecycle import PaymentStatus
 from app.payments.domain.ports import (
+    CommissionPayoutPort,
     FeeQuoter,
     FinalOutcome,
     PaymentNotifier,
@@ -30,15 +31,21 @@ class PayBillCommand:
     amount: Decimal
     idempotency_key: str
     paid_at: datetime
+    agent_id: UUID | None = None
 
 
 class PayBillService:
     def __init__(
-        self, payments: PaymentService, fees: FeeQuoter, notifier: PaymentNotifier
+        self,
+        payments: PaymentService,
+        fees: FeeQuoter,
+        notifier: PaymentNotifier,
+        commission_payout: CommissionPayoutPort | None = None,
     ) -> None:
         self._payments = payments
         self._fees = fees
         self._notifier = notifier
+        self._commission_payout = commission_payout
 
     def pay(self, cmd: PayBillCommand) -> PaymentResult:
         require_aware(cmd.paid_at)
@@ -53,6 +60,14 @@ class PayBillService:
             )
         )
         if not result.replayed:
+            if self._commission_payout is not None and cmd.agent_id is not None:
+                self._commission_payout.award_if_eligible(
+                    agent_wallet_id=cmd.wallet_id,
+                    payment_id=result.payment_id,
+                    status=result.status.value,
+                    fee=fee,
+                    replayed=result.replayed,
+                )
             self._announce(cmd, result)
         return result
 

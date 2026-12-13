@@ -6,6 +6,7 @@ from sqlalchemy import select
 
 from app.accounts_wallet.models import AuditLog
 from app.common.domain.clock import CAIRO_TZ
+from app.fees.domain.payout import CommissionPayoutService
 from app.payments.domain.lifecycle import PaymentStatus, transition
 from app.payments.domain.ports import WalletPort
 from app.payments.models import Payment
@@ -128,6 +129,80 @@ class SqlReconciliationReportStore:
                 )
             session.commit()
 
+    def list_reports(
+        self, biller: str | None = None, file_date: date | None = None
+    ) -> list[dict]:
+        query = select(ReconciliationReportModel).order_by(
+            ReconciliationReportModel.created_at.desc()
+        )
+        if biller is not None:
+            query = query.where(ReconciliationReportModel.biller_code == biller)
+        if file_date is not None:
+            query = query.where(ReconciliationReportModel.file_date == file_date)
+        with self._session_factory() as session:
+            rows = session.execute(query).scalars().all()
+        return [
+            {
+                "report_id": str(row.report_id),
+                "biller_code": row.biller_code,
+                "file_date": row.file_date.isoformat(),
+                "file_hash": row.file_hash,
+                "file_status": row.file_status,
+                "flag_reason": row.flag_reason,
+                "created_at": row.created_at.isoformat() if row.created_at else None,
+            }
+            for row in rows
+        ]
+
+    def get_report_by_id(self, report_id: UUID) -> dict | None:
+        with self._session_factory() as session:
+            row = session.get(ReconciliationReportModel, report_id)
+            if row is None:
+                return None
+            diff_rows = (
+                session.execute(
+                    select(ReconciliationDifferenceModel).where(
+                        ReconciliationDifferenceModel.report_id == row.report_id
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            res_rows = (
+                session.execute(
+                    select(ReconciliationResolutionModel).where(
+                        ReconciliationResolutionModel.report_id == row.report_id
+                    )
+                )
+                .scalars()
+                .all()
+            )
+        return {
+            "report_id": str(row.report_id),
+            "biller_code": row.biller_code,
+            "file_date": row.file_date.isoformat(),
+            "file_hash": row.file_hash,
+            "file_status": row.file_status,
+            "flag_reason": row.flag_reason,
+            "created_at": row.created_at.isoformat() if row.created_at else None,
+            "differences": [
+                {
+                    "type": d.difference_type,
+                    "reference": d.payment_reference,
+                    "description": d.description,
+                }
+                for d in diff_rows
+            ],
+            "resolutions": [
+                {
+                    "reference": r.payment_reference,
+                    "target_status": r.target_status,
+                    "reason_code": r.reason_code,
+                }
+                for r in res_rows
+            ],
+        }
+
 
 class SqlPaymentReader:
     """Loads PayLink payments created on a given Africa/Cairo calendar day."""
@@ -179,10 +254,12 @@ class SqlUnknownPaymentResolver:
         session_factory,
         wallet: WalletPort,
         clock: Callable[[], datetime] | None = None,
+        commission_payout: CommissionPayoutService | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._wallet = wallet
         self._clock = clock or (lambda: datetime.now(CAIRO_TZ))
+        self._commission_payout = commission_payout
 
     def resolve(self, instruction: ResolutionInstruction) -> None:
         payment_id = _parse_payment_id(instruction.reference)
@@ -196,6 +273,13 @@ class SqlUnknownPaymentResolver:
                 self._wallet.capture(
                     instruction.reference, payment.amount, payment.service_fee
                 )
+                if self._commission_payout is not None and payment.agent_id is not None:
+                    self._commission_payout.award_if_eligible(
+                        agent_wallet_id=payment.wallet_id,
+                        payment_id=payment.payment_id,
+                        status=new_status.value,
+                        fee=payment.service_fee,
+                    )
             elif instruction.target_status == PaymentStatus.FAILED.value:
                 failed = transition(PaymentStatus.UNKNOWN, "biller_refused")
                 self._wallet.release_hold(instruction.reference)

@@ -1,8 +1,25 @@
-from sqlalchemy.orm import DeclarativeBase
+import os
+from functools import lru_cache
+
+from sqlalchemy import create_engine
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import DeclarativeBase, sessionmaker
+
+DEFAULT_DATABASE_URL = "postgresql+psycopg://paylink:paylink_dev@localhost:5432/paylink"
 
 
 class Base(DeclarativeBase):
     pass
 
 
-## the models will inherit from this base class, which is used to define the database schema and manage the database session.
+def get_database_url() -> str:
+    return os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL)
+
+
+@lru_cache(maxsize=1)
+def get_engine() -> Engine:
+    return create_engine(get_database_url())
+
+
+def get_session_factory() -> sessionmaker:
+    return sessionmaker(bind=get_engine())
