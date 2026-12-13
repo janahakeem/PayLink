@@ -6,9 +6,41 @@ services:
       - "8000:8000"
     environment:
       DATABASE_URL: postgresql+psycopg://paylink:paylink_dev@db:5432/paylink
+      RABBITMQ_URL: amqp://paylink:paylink_dev@rabbitmq:5672/
     depends_on:
       db:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  notifications-worker:
+    build: .
+    container_name: paylink-notifications-worker
+    command: ["python", "-m", "app.notifications.worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://paylink:paylink_dev@db:5432/paylink
+      RABBITMQ_URL: amqp://paylink:paylink_dev@rabbitmq:5672/
+      NOTIFICATION_PROFILE: production
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  reconciliation-worker:
+    build: .
+    container_name: paylink-reconciliation-worker
+    command: ["python", "-m", "app.reconciliation.worker"]
+    environment:
+      DATABASE_URL: postgresql+psycopg://paylink:paylink_dev@db:5432/paylink
+      RABBITMQ_URL: amqp://paylink:paylink_dev@rabbitmq:5672/
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+    restart: unless-stopped
 
   db:
     image: postgres:16-alpine
@@ -26,6 +58,21 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+
+  rabbitmq:
+    image: rabbitmq:3-management-alpine
+    container_name: paylink-rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: paylink
+      RABBITMQ_DEFAULT_PASS: paylink_dev
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
 volumes:
   pgdata:

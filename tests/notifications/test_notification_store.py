@@ -18,7 +18,18 @@ from app.notifications.models import NotificationRecord
 from app.notifications.store import SqlNotificationStore
 from app.payments.models import Payment
 
+from app.billers.models import Biller, BillerService
+for table in (
+    User.__table__,
+    Wallet.__table__,
+    Biller.__table__,
+    BillerService.__table__,
+    Payment.__table__,
+    NotificationRecord.__table__,
+):
+    table.create(engine)
 
+    
 @compiles(PG_UUID, "sqlite")
 def _compile_pg_uuid_sqlite(type_, compiler, **kw):
     return "CHAR(36)"
