@@ -101,11 +101,35 @@ def test_sync_reconciliation_resolves_unknown_and_lists_report(api_client):
     payment_ref = f"PAY-{payment_id}"
     wallet.hold(wallet_id, Decimal("352.50"), payment_ref)
 
+    biller_id = uuid4()
+    service_id = uuid4()
     with factory() as session:
+        session.add(
+            Biller(
+                biller_id=biller_id,
+                code="ELECTROCO",
+                name="ElectroCo",
+                protocol="REST_JSON",
+                adapter_key="electroco",
+                is_active=True,
+            )
+        )
+        session.add(
+            BillerService(
+                service_id=service_id,
+                biller_id=biller_id,
+                code="ELECTRICITY",
+                name="Electricity",
+                min_amount=Decimal("5.00"),
+                max_amount=Decimal("10000.00"),
+                is_active=True,
+            )
+        )
         session.add(
             Payment(
                 payment_id=payment_id,
                 wallet_id=wallet_id,
+                service_id=service_id,
                 idempotency_key=str(uuid4()),
                 bill_reference="METER-1",
                 amount=Decimal("350.00"),

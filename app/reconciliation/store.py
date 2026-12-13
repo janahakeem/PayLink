@@ -1,10 +1,11 @@
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from datetime import date, datetime, time, timedelta, timezone
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 
 from app.accounts_wallet.models import AuditLog
+from app.billers.models import Biller, BillerService
 from app.common.domain.clock import CAIRO_TZ
 from app.fees.domain.payout import CommissionPayoutService
 from app.payments.domain.lifecycle import PaymentStatus, transition
@@ -205,15 +206,10 @@ class SqlReconciliationReportStore:
 
 
 class SqlPaymentReader:
-    """Loads PayLink payments created on a given Africa/Cairo calendar day."""
+    """Loads PayLink payments for one biller on a given Africa/Cairo calendar day."""
 
-    def __init__(
-        self,
-        session_factory,
-        service_ids_by_biller: dict[str, Sequence[UUID]] | None = None,
-    ) -> None:
+    def __init__(self, session_factory) -> None:
         self._session_factory = session_factory
-        self._service_ids_by_biller = service_ids_by_biller or {}
 
     def list_for_reconciliation(
         self, biller: str, file_date: date
@@ -225,13 +221,20 @@ class SqlPaymentReader:
             datetime.combine(file_date, time.min, tzinfo=CAIRO_TZ) + timedelta(days=1)
         ).astimezone(timezone.utc)
 
-        query = select(Payment).where(
-            Payment.created_at >= day_start,
-            Payment.created_at < day_end,
+        normalized = biller.strip().lower()
+        query = (
+            select(Payment)
+            .join(BillerService, Payment.service_id == BillerService.service_id)
+            .join(Biller, BillerService.biller_id == Biller.biller_id)
+            .where(
+                Payment.created_at >= day_start,
+                Payment.created_at < day_end,
+                or_(
+                    func.lower(Biller.code) == normalized,
+                    func.lower(Biller.name) == normalized,
+                ),
+            )
         )
-        service_ids = self._service_ids_by_biller.get(biller)
-        if service_ids is not None:
-            query = query.where(Payment.service_id.in_(service_ids))
 
         with self._session_factory() as session:
             rows = session.execute(query).scalars().all()
