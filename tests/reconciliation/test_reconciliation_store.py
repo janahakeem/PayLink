@@ -10,6 +10,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 
 from app.accounts_wallet.models import AuditLog, User, Wallet
+from app.billers.models import Biller, BillerService
 from app.common.domain.clock import CAIRO_TZ
 from app.payments.models import Payment
 from app.reconciliation.domain.report import (
@@ -49,6 +50,8 @@ def db_session_factory():
     for table in (
         User.__table__,
         Wallet.__table__,
+        Biller.__table__,
+        BillerService.__table__,
         AuditLog.__table__,
         Payment.__table__,
         ReconciliationReportModel.__table__,

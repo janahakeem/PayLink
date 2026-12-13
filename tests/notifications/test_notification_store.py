@@ -8,6 +8,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 
 from app.accounts_wallet.models import User, Wallet
+from app.billers.models import Biller, BillerService
 from app.notifications.domain.dispatcher import (
     NotificationDispatcher,
     ProviderError,
@@ -30,6 +31,8 @@ def notification_store():
     for table in (
         User.__table__,
         Wallet.__table__,
+        Biller.__table__,
+        BillerService.__table__,
         Payment.__table__,
         NotificationRecord.__table__,
     ):
