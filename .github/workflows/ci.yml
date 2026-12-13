@@ -70,10 +70,12 @@ jobs:
         run: docker build -t paylink-app:${{ github.sha }} .
 
   deploy:
-    needs: [build-and-test, docker-build]
     # TEMPORARY: disabled until the self-hosted runner is ready. Remove "false &&" to enable.
     if: ${{ false && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
+    needs: [build-and-test, docker-build]
+    runs-on: self-hosted
+   
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
