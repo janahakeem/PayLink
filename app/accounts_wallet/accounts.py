@@ -2,6 +2,8 @@ import hashlib
 import json
 import os
 import uuid
+from decimal import Decimal
+from pathlib import Path
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
@@ -9,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.common.errors import WalletError
 
+LIMITS_PATH = Path(__file__).resolve().parents[2] / "config" / "limits.json"
 
 class AccountService:
     """Customers, wallets and verification levels."""
@@ -56,9 +59,51 @@ class AccountService:
         except IntegrityError as exc:
             raise WalletError("phone number or national id already registered") from exc
         return user_id, wallet_id
-
+    
     @staticmethod
     def _hash_password(password: str) -> str:
         salt = os.urandom(16)
         digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
         return f"scrypt${salt.hex()}${digest.hex()}"
+    
+    def upgrade_to_verified(self, user_id: uuid.UUID, actor_id: uuid.UUID) -> None:
+        """Raise the user's verification level to VERIFIED and audit it, atomically."""
+        with self._engine.begin() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT verification_level FROM users "
+                    "WHERE user_id = :u FOR UPDATE"
+                ),
+                {"u": user_id},
+            ).first()
+            if row is None:
+                raise WalletError(f"user {user_id} not found")
+            if row[0] == "VERIFIED":
+                return  # already verified: idempotent, no second audit record
+            conn.execute(
+                text("UPDATE users SET verification_level = 'VERIFIED' WHERE user_id = :u"),
+                {"u": user_id},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO audit_logs (audit_id, actor_id, actor_type, action, "
+                    "entity_type, entity_id, reason, before_state, after_state) "
+                    "VALUES (gen_random_uuid(), :a, 'ADMIN', 'UPGRADE_TO_VERIFIED', "
+                    "'USER', :u, 'verification upgrade', "
+                    "CAST(:b AS JSONB), CAST(:s AS JSONB))"
+                ),
+                {
+                    "a": actor_id,
+                    "u": user_id,
+                    "b": json.dumps({"verification_level": row[0]}),
+                    "s": json.dumps({"verification_level": "VERIFIED"}),
+                },
+            )
+
+    @staticmethod
+    def daily_limit_for(level: str) -> Decimal:
+        """Daily payment limit for a verification level, read from config/limits.json."""
+        limits = json.loads(LIMITS_PATH.read_text(encoding="utf-8"))["daily_limit"]
+        if level not in limits:
+            raise WalletError(f"unknown verification level {level}")
+        return Decimal(limits[level])
