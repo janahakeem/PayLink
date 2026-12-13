@@ -26,6 +26,30 @@ class WalletService:
         with self._engine.connect() as conn:
             return self._balance(conn, wallet_id)
 
+    def get_transactions(self, wallet_id: UUID) -> list[dict]:
+        """Return the wallet's ledger entries, oldest first (transaction history)."""
+        with self._engine.connect() as conn:
+            rows = conn.execute(
+                text(
+                    "SELECT entry_type, balance_type, amount, reference, created_at "
+                    "FROM ledger_entries WHERE wallet_id = :w "
+                    "ORDER BY created_at, "
+                    "CASE entry_type WHEN 'HOLD' THEN 0 ELSE 1 END, "
+                    "CASE balance_type WHEN 'AVAILABLE' THEN 0 ELSE 1 END"
+                ),
+                {"w": wallet_id},
+            ).all()
+        return [
+            {
+                "entry_type": r.entry_type,
+                "balance_type": r.balance_type,
+                "amount": Decimal(r.amount),
+                "reference": r.reference,
+                "created_at": r.created_at,
+            }
+            for r in rows
+        ]
+
     def hold(self, wallet_id: UUID, amount: Decimal, payment_ref: str) -> None:
         """Move amount from available to held, atomically.
 
