@@ -120,8 +120,14 @@ class AccountBlock(Base):
     )
     created_at: Mapped[datetime] = mapped_column(TS, server_default=func.now())
     lifted_at: Mapped[datetime | None] = mapped_column(TS, nullable=True)
+    block_type: Mapped[str] = mapped_column(String(20), default="MANUAL")
 
-    __table_args__ = (Index("ix_blocks_user", "user_id"),)
+    __table_args__ = (
+        CheckConstraint(
+            "block_type IN ('MANUAL','VELOCITY')", name="ck_account_blocks_type"
+        ),
+        Index("ix_blocks_user", "user_id"),
+    )
 
 
 class AuditLog(Base):
@@ -131,7 +137,7 @@ class AuditLog(Base):
     actor_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("users.user_id"), nullable=True
     )
-    actor_type: Mapped[str] = mapped_column(String(20))
+    actor_type: Mapped[str] = mapped_column(String(64))
     action: Mapped[str] = mapped_column(String(100))
     entity_type: Mapped[str] = mapped_column(String(50))
     entity_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
