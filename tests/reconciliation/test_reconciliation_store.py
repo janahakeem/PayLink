@@ -10,6 +10,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 
 from app.accounts_wallet.models import AuditLog, User, Wallet
+from app.billers.models import Biller, BillerService
 from app.common.domain.clock import CAIRO_TZ
 from app.payments.models import Payment
 from app.reconciliation.domain.report import (
@@ -31,18 +32,7 @@ from app.reconciliation.store import (
     SqlUnknownPaymentResolver,
 )
 from tests.payments.fakes import FakeWallet
-from app.billers.models import Biller, BillerService
-for table in (
-    User.__table__,
-    Wallet.__table__,
-    Biller.__table__,
-    BillerService.__table__,
-    Payment.__table__,
-    NotificationRecord.__table__,
-):
-    table.create(engine)
 
-    
 
 @compiles(PG_UUID, "sqlite")
 def _compile_pg_uuid_sqlite(type_, compiler, **kw):
@@ -60,6 +50,8 @@ def db_session_factory():
     for table in (
         User.__table__,
         Wallet.__table__,
+        Biller.__table__,
+        BillerService.__table__,
         AuditLog.__table__,
         Payment.__table__,
         ReconciliationReportModel.__table__,
