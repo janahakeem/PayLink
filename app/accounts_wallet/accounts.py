@@ -13,6 +13,7 @@ from app.common.errors import WalletError
 
 LIMITS_PATH = Path(__file__).resolve().parents[2] / "config" / "limits.json"
 
+
 class AccountService:
     """Customers, wallets and verification levels."""
 
@@ -47,25 +48,20 @@ class AccountService:
                     ),
                     {"w": wallet_id, "u": user_id},
                 )
-                conn.execute(
-                    text(
-                        "INSERT INTO audit_logs (audit_id, actor_id, actor_type, action, "
-                        "entity_type, entity_id, reason, after_state) "
-                        "VALUES (gen_random_uuid(), :u, 'USER', 'REGISTER', 'USER', :u, "
-                        "'customer registration', CAST(:s AS JSONB))"
-                    ),
-                    {"u": user_id, "s": json.dumps({"verification_level": "BASIC"})},
+                self._audit_user(
+                    conn,
+                    user_id,
+                    user_id,
+                    "USER",
+                    "REGISTER",
+                    "customer registration",
+                    None,
+                    {"verification_level": "BASIC"},
                 )
         except IntegrityError as exc:
             raise WalletError("phone number or national id already registered") from exc
         return user_id, wallet_id
-    
-    @staticmethod
-    def _hash_password(password: str) -> str:
-        salt = os.urandom(16)
-        digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
-        return f"scrypt${salt.hex()}${digest.hex()}"
-    
+
     def upgrade_to_verified(self, user_id: uuid.UUID, actor_id: uuid.UUID) -> None:
         """Raise the user's verification level to VERIFIED and audit it, atomically."""
         with self._engine.begin() as conn:
@@ -81,23 +77,21 @@ class AccountService:
             if row[0] == "VERIFIED":
                 return  # already verified: idempotent, no second audit record
             conn.execute(
-                text("UPDATE users SET verification_level = 'VERIFIED' WHERE user_id = :u"),
+                text(
+                    "UPDATE users SET verification_level = 'VERIFIED' "
+                    "WHERE user_id = :u"
+                ),
                 {"u": user_id},
             )
-            conn.execute(
-                text(
-                    "INSERT INTO audit_logs (audit_id, actor_id, actor_type, action, "
-                    "entity_type, entity_id, reason, before_state, after_state) "
-                    "VALUES (gen_random_uuid(), :a, 'ADMIN', 'UPGRADE_TO_VERIFIED', "
-                    "'USER', :u, 'verification upgrade', "
-                    "CAST(:b AS JSONB), CAST(:s AS JSONB))"
-                ),
-                {
-                    "a": actor_id,
-                    "u": user_id,
-                    "b": json.dumps({"verification_level": row[0]}),
-                    "s": json.dumps({"verification_level": "VERIFIED"}),
-                },
+            self._audit_user(
+                conn,
+                user_id,
+                actor_id,
+                "ADMIN",
+                "UPGRADE_TO_VERIFIED",
+                "verification upgrade",
+                {"verification_level": row[0]},
+                {"verification_level": "VERIFIED"},
             )
 
     @staticmethod
@@ -107,3 +101,39 @@ class AccountService:
         if level not in limits:
             raise WalletError(f"unknown verification level {level}")
         return Decimal(limits[level])
+
+    @staticmethod
+    def _hash_password(password: str) -> str:
+        salt = os.urandom(16)
+        digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+        return f"scrypt${salt.hex()}${digest.hex()}"
+
+    @staticmethod
+    def _audit_user(
+        conn,
+        user_id: uuid.UUID,
+        actor_id: uuid.UUID,
+        actor_type: str,
+        action: str,
+        reason: str,
+        before_state: dict | None,
+        after_state: dict,
+    ) -> None:
+        """Append an audit record about a user, in the caller's transaction."""
+        conn.execute(
+            text(
+                "INSERT INTO audit_logs (audit_id, actor_id, actor_type, action, "
+                "entity_type, entity_id, reason, before_state, after_state) "
+                "VALUES (gen_random_uuid(), :a, :t, :c, 'USER', :u, :r, "
+                "CAST(:b AS JSONB), CAST(:s AS JSONB))"
+            ),
+            {
+                "a": actor_id,
+                "t": actor_type,
+                "c": action,
+                "u": user_id,
+                "r": reason,
+                "b": json.dumps(before_state) if before_state is not None else None,
+                "s": json.dumps(after_state),
+            },
+        )
