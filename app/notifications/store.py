@@ -48,16 +48,34 @@ class SqlNotificationStore:
                 .all()
             )
         return [
-            Notification(
-                notification_id=str(row.notification_id),
-                payment_id=str(row.payment_id),
-                user_id=str(row.user_id),
-                channel=Channel(row.channel),
-                event_type=row.event_type,
-                message=row.message,
-                status=DeliveryStatus(row.delivery_status),
-                attempt_count=row.attempt_count,
-                last_failure_reason=row.last_failure_reason,
-            )
+            self._to_domain(row)
             for row in rows
         ]
+
+    def list_for_user(
+        self, user_id: UUID, status: str | None = None
+    ) -> list[Notification]:
+        query = (
+            select(NotificationRecord)
+            .where(NotificationRecord.user_id == user_id)
+            .order_by(NotificationRecord.created_at.desc())
+        )
+        if status is not None:
+            query = query.where(NotificationRecord.delivery_status == status)
+        with self._session_factory() as session:
+            rows = session.execute(query).scalars().all()
+        return [self._to_domain(row) for row in rows]
+
+    @staticmethod
+    def _to_domain(row: NotificationRecord) -> Notification:
+        return Notification(
+            notification_id=str(row.notification_id),
+            payment_id=str(row.payment_id),
+            user_id=str(row.user_id),
+            channel=Channel(row.channel),
+            event_type=row.event_type,
+            message=row.message,
+            status=DeliveryStatus(row.delivery_status),
+            attempt_count=row.attempt_count,
+            last_failure_reason=row.last_failure_reason,
+        )

@@ -133,3 +133,17 @@ class PaymentNotifier(Protocol):
         amount: Decimal,
         reason: str,
     ) -> None: ...
+
+
+class CommissionPayoutPort(Protocol):
+    """Port for crediting agent commission when a payment completes."""
+
+    def award_if_eligible(
+        self,
+        *,
+        agent_wallet_id: UUID | None,
+        payment_id: UUID,
+        status: str,
+        fee: Decimal,
+        replayed: bool = False,
+    ) -> Decimal: ...
