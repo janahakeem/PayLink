@@ -72,7 +72,7 @@ jobs:
   deploy:
     needs: [build-and-test, docker-build]
     # TEMPORARY: disabled until the self-hosted runner is ready. Remove "false &&" to enable.
-    if: false && github.event_name == 'push' && github.ref == 'refs/heads/main'    runs-on: self-hosted
+    if: ${{ false && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
     steps:
       - name: Checkout code
