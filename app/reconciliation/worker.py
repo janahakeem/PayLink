@@ -9,6 +9,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.accounts_wallet.service import WalletService
+from app.fees.domain.payout import CommissionPayoutService
+from app.fees.store import SqlFeeConfigStore
 from app.messaging.domain.events import (
     RECONCILIATION_REQUESTED_EVENT,
     EventPublisher,
@@ -35,9 +37,13 @@ def build_reconciliation_handler(
     session_factory = sessionmaker(bind=engine)
 
     wallet = WalletService(engine)
+    fee_calculator = SqlFeeConfigStore(session_factory).build_calculator()
+    commission_payout = CommissionPayoutService(fee_calculator, wallet)
     service = ReconciliationService(
         payments=SqlPaymentReader(session_factory),
-        resolver=SqlUnknownPaymentResolver(session_factory, wallet),
+        resolver=SqlUnknownPaymentResolver(
+            session_factory, wallet, commission_payout=commission_payout
+        ),
         reports=SqlReconciliationReportStore(session_factory),
     )
     return ReconciliationEventHandler(service, publisher=publisher)
@@ -59,3 +65,5 @@ def main() -> None:
 
 if __name__ == "__main__":  # pragma: no cover
     main()
+
+    
