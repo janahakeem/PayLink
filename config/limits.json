@@ -1,0 +1,4 @@
+{
+  "daily_limit": {"BASIC": "5000.00", "VERIFIED": "30000.00"},
+  "single_payment": {"min": "5.00", "max": "10000.00"}
+}
