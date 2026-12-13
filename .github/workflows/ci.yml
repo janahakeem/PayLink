@@ -68,3 +68,33 @@ jobs:
 
       - name: Build application image
         run: docker build -t paylink-app:${{ github.sha }} .
+
+  deploy:
+    # TEMPORARY: disabled until the self-hosted runner is ready. Remove "false &&" to enable.
+    if: ${{ false && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+    needs: [build-and-test, docker-build]
+    runs-on: self-hosted
+   
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Deploy with Docker Compose
+        run: docker compose up -d --build
+
+      - name: Wait for /health to return 200
+        shell: bash
+        run: |
+          for i in $(seq 1 30); do
+            status=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/health || true)
+            if [ "$status" = "200" ]; then
+              echo "Health check passed (HTTP 200)"
+              exit 0
+            fi
+            echo "Attempt $i/30: /health returned $status, retrying in 2s..."
+            sleep 2
+          done
+          echo "Health check failed after 60 seconds"
+          docker compose logs --tail=50
+          exit 1
