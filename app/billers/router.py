@@ -70,6 +70,16 @@ class BillerCreateResponse(BaseModel):
     status: Literal["ACTIVE"]
 
 
+class BillerStatusUpdateRequest(BaseModel):
+    is_active: bool
+    reason: str = Field(..., min_length=1)
+
+
+class BillerStatusResponse(BaseModel):
+    code: str
+    status: Literal["ACTIVE", "UNAVAILABLE"]
+
+
 @router.get("", response_model=list[BillerCatalogResponse])
 def list_billers(
     session_factory: sessionmaker = Depends(get_session_factory),
@@ -241,3 +251,43 @@ def create_biller(
         code=body.code,
         status="ACTIVE",
     )
+
+
+@router.patch(
+    "/{biller_code}/status",
+    response_model=BillerStatusResponse,
+)
+def update_biller_status(
+    biller_code: str,
+    body: BillerStatusUpdateRequest,
+    actor_id: UUID = Depends(require_admin),
+    session_factory: sessionmaker = Depends(get_session_factory),
+) -> BillerStatusResponse:
+    with session_factory() as session:
+        biller = session.execute(
+            select(Biller).where(Biller.code == biller_code)
+        ).scalar_one_or_none()
+        if biller is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Biller {biller_code} was not found",
+            )
+
+        before_state = {"is_active": biller.is_active}
+        biller.is_active = body.is_active
+        session.add(
+            AuditLog(
+                actor_id=actor_id,
+                actor_type="ADMIN",
+                action="BILLER_STATUS_UPDATE",
+                entity_type="BILLER",
+                entity_id=biller.biller_id,
+                reason=body.reason,
+                before_state=before_state,
+                after_state={"is_active": body.is_active},
+            )
+        )
+        session.commit()
+        status_value = "ACTIVE" if biller.is_active else "UNAVAILABLE"
+
+    return BillerStatusResponse(code=biller_code, status=status_value)

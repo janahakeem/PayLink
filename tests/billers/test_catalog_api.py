@@ -193,3 +193,56 @@ def test_admin_can_add_biller_service_fields_and_audit_change(catalog_client):
     assert audit.actor_id == admin_id
     assert audit.action == "BILLER_CREATE"
     assert audit.reason == "NEW_BILLER"
+
+
+def test_admin_can_disable_biller_and_audit_change(catalog_client):
+    client, factory = catalog_client
+    admin_id = uuid4()
+    with factory() as session:
+        session.add(
+            User(
+                user_id=admin_id,
+                full_name="Catalog Admin",
+                phone_number="201000000002",
+                national_id="ADMIN000002",
+                password_hash="test-hash",
+                role="ADMIN",
+            )
+        )
+        session.commit()
+
+    path = "/api/v1/billers/ELECTROCO/status"
+    payload = {"is_active": False, "reason": "SERVICE_MAINTENANCE"}
+    forbidden = client.patch(
+        path,
+        headers={"X-Actor-Role": "CUSTOMER"},
+        json=payload,
+    )
+    assert forbidden.status_code == 403
+
+    response = client.patch(
+        path,
+        headers={"X-Actor-Role": "ADMIN", "X-Actor-Id": str(admin_id)},
+        json=payload,
+    )
+
+    assert response.status_code == 200
+    catalog = client.get("/api/v1/billers")
+    electroco = next(
+        biller for biller in catalog.json() if biller["code"] == "ELECTROCO"
+    )
+    assert electroco["status"] == "UNAVAILABLE"
+    assert electroco["services"] == []
+
+    with factory() as session:
+        biller = session.execute(
+            select(Biller).where(Biller.code == "ELECTROCO")
+        ).scalar_one()
+        audit = session.execute(
+            select(AuditLog).where(AuditLog.entity_id == biller.biller_id)
+        ).scalar_one()
+
+    assert biller.is_active is False
+    assert audit.actor_id == admin_id
+    assert audit.action == "BILLER_STATUS_UPDATE"
+    assert audit.reason == "SERVICE_MAINTENANCE"
