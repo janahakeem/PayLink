@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import Header, HTTPException, status
 from sqlalchemy.orm import sessionmaker
 
-from app.accounts_wallet.service import WalletService
+from app.accounts_wallet.domain.service import WalletService
 from app.common.db import get_engine
 from app.common.db import get_session_factory as _default_session_factory
 from app.messaging.domain.events import EventPublisher
