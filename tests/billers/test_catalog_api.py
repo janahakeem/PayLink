@@ -118,6 +118,24 @@ def test_customer_catalog_lists_services_required_fields_and_unavailable_billers
     assert billers["AQUACO"]["status"] == "UNAVAILABLE"
 
 
+def test_catalog_endpoints_are_in_openapi(catalog_client):
+    client, _ = catalog_client
+    response = client.get("/openapi.json")
+
+    assert response.status_code == 200
+    paths = response.json()["paths"]
+    assert set(paths["/api/v1/billers"]) == {"get", "post"}
+    assert set(paths["/api/v1/billers/{biller_code}"]) == {"put"}
+    assert set(paths["/api/v1/billers/{biller_code}/status"]) == {"patch"}
+    assert set(paths["/api/v1/billers/{biller_code}/services"]) == {"post"}
+    assert set(paths["/api/v1/billers/{biller_code}/services/{service_code}"]) == {
+        "put"
+    }
+    assert set(
+        paths["/api/v1/billers/{biller_code}/services/{service_code}/status"]
+    ) == {"patch"}
+
+
 def test_admin_can_add_biller_service_fields_and_audit_change(catalog_client):
     client, factory = catalog_client
     admin_id = uuid4()
@@ -246,3 +264,180 @@ def test_admin_can_disable_biller_and_audit_change(catalog_client):
     assert audit.actor_id == admin_id
     assert audit.action == "BILLER_STATUS_UPDATE"
     assert audit.reason == "SERVICE_MAINTENANCE"
+
+
+def test_admin_can_edit_biller_and_audit_change(catalog_client):
+    client, factory = catalog_client
+    admin_id = uuid4()
+    with factory() as session:
+        session.add(
+            User(
+                user_id=admin_id,
+                full_name="Catalog Admin",
+                phone_number="201000000003",
+                national_id="ADMIN000003",
+                password_hash="test-hash",
+                role="ADMIN",
+            )
+        )
+        session.commit()
+
+    response = client.put(
+        "/api/v1/billers/ELECTROCO",
+        headers={"X-Actor-Role": "ADMIN", "X-Actor-Id": str(admin_id)},
+        json={
+            "name": "ElectroCo Egypt",
+            "protocol": "REST_JSON",
+            "adapter_key": "electroco",
+            "reason": "BILLER_PROFILE_UPDATE",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["name"] == "ElectroCo Egypt"
+    with factory() as session:
+        biller = session.execute(
+            select(Biller).where(Biller.code == "ELECTROCO")
+        ).scalar_one()
+        audit = session.execute(
+            select(AuditLog).where(AuditLog.entity_id == biller.biller_id)
+        ).scalar_one()
+
+    assert biller.name == "ElectroCo Egypt"
+    assert audit.actor_id == admin_id
+    assert audit.action == "BILLER_UPDATE"
+    assert audit.reason == "BILLER_PROFILE_UPDATE"
+
+
+def test_admin_can_manage_services_and_catalog_shows_only_active_services(
+    catalog_client,
+):
+    client, factory = catalog_client
+    admin_id = uuid4()
+    with factory() as session:
+        session.add(
+            User(
+                user_id=admin_id,
+                full_name="Catalog Admin",
+                phone_number="201000000004",
+                national_id="ADMIN000004",
+                password_hash="test-hash",
+                role="ADMIN",
+            )
+        )
+        session.commit()
+    headers = {"X-Actor-Role": "ADMIN", "X-Actor-Id": str(admin_id)}
+    service_path = "/api/v1/billers/ELECTROCO/services"
+
+    created = client.post(
+        service_path,
+        headers=headers,
+        json={
+            "code": "PREPAID",
+            "name": "Prepaid electricity",
+            "min_amount": "10.00",
+            "max_amount": "5000.00",
+            "required_fields": [
+                {
+                    "field_name": "phone_number",
+                    "field_type": "string",
+                    "is_required": True,
+                }
+            ],
+            "reason": "NEW_SERVICE",
+        },
+    )
+    assert created.status_code == 201
+
+    invalid_update = client.put(
+        f"{service_path}/ELECTRICITY",
+        headers=headers,
+        json={
+            "name": "Electricity",
+            "min_amount": "10.00",
+            "max_amount": "5.00",
+            "required_fields": [],
+            "reason": "INVALID_LIMITS",
+        },
+    )
+    assert invalid_update.status_code == 422
+
+    updated = client.put(
+        f"{service_path}/ELECTRICITY",
+        headers=headers,
+        json={
+            "name": "Electricity bill",
+            "min_amount": "10.00",
+            "max_amount": "9000.00",
+            "required_fields": [
+                {
+                    "field_name": "meter_number",
+                    "field_type": "string",
+                    "is_required": True,
+                },
+                {
+                    "field_name": "account_phone",
+                    "field_type": "string",
+                    "is_required": False,
+                },
+            ],
+            "reason": "SERVICE_LIMIT_UPDATE",
+        },
+    )
+    assert updated.status_code == 200
+
+    disabled = client.patch(
+        f"{service_path}/PREPAID/status",
+        headers=headers,
+        json={"is_active": False, "reason": "SERVICE_PAUSED"},
+    )
+    assert disabled.status_code == 200
+
+    catalog = client.get("/api/v1/billers")
+    electroco = next(
+        biller for biller in catalog.json() if biller["code"] == "ELECTROCO"
+    )
+    assert [service["code"] for service in electroco["services"]] == ["ELECTRICITY"]
+    electricity = electroco["services"][0]
+    assert electricity["name"] == "Electricity bill"
+    assert electricity["min_amount"] == "10.00"
+    assert electricity["max_amount"] == "9000.00"
+    assert electricity["required_fields"] == [
+        {
+            "field_name": "meter_number",
+            "field_type": "string",
+            "is_required": True,
+        }
+    ]
+
+    with factory() as session:
+        biller = session.execute(
+            select(Biller).where(Biller.code == "ELECTROCO")
+        ).scalar_one()
+        services = session.execute(
+            select(BillerService).where(BillerService.biller_id == biller.biller_id)
+        ).scalars().all()
+        prepaid = next(service for service in services if service.code == "PREPAID")
+        electricity = next(
+            service for service in services if service.code == "ELECTRICITY"
+        )
+        fields = session.execute(
+            select(BillerRequiredField).where(
+                BillerRequiredField.service_id == electricity.service_id
+            )
+        ).scalars().all()
+        service_audits = session.execute(
+            select(AuditLog).where(
+                AuditLog.entity_id.in_([prepaid.service_id, electricity.service_id])
+            )
+        ).scalars().all()
+
+    assert prepaid.is_active is False
+    assert electricity.min_amount == Decimal("10.00")
+    assert electricity.max_amount == Decimal("9000.00")
+    assert {field.field_name for field in fields} == {"meter_number", "account_phone"}
+    assert {audit.action for audit in service_audits} == {
+        "BILLER_SERVICE_CREATE",
+        "BILLER_SERVICE_UPDATE",
+        "BILLER_SERVICE_STATUS_UPDATE",
+    }
