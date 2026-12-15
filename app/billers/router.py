@@ -1,16 +1,19 @@
 """Customer-facing biller catalog endpoints."""
 
 from collections import defaultdict
+from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel, Field
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
+from app.accounts_wallet.models import AuditLog
 from app.billers.models import Biller, BillerRequiredField, BillerService
-from app.common.deps import get_session_factory
+from app.common.deps import get_session_factory, require_admin
 
 router = APIRouter(prefix="/api/v1/billers", tags=["Biller Catalog"])
 
@@ -36,6 +39,35 @@ class BillerCatalogResponse(BaseModel):
     name: str
     status: Literal["ACTIVE", "UNAVAILABLE"]
     services: list[BillerServiceResponse]
+
+
+class RequiredFieldCreate(BaseModel):
+    field_name: str = Field(..., min_length=1, max_length=80)
+    field_type: str = Field(default="string", min_length=1, max_length=30)
+    is_required: bool = True
+
+
+class BillerServiceCreate(BaseModel):
+    code: str = Field(..., min_length=1, max_length=60)
+    name: str = Field(..., min_length=1, max_length=120)
+    min_amount: Decimal = Field(..., ge=Decimal("0"))
+    max_amount: Decimal = Field(..., ge=Decimal("0"))
+    required_fields: list[RequiredFieldCreate] = Field(default_factory=list)
+
+
+class BillerCreateRequest(BaseModel):
+    code: str = Field(..., min_length=1, max_length=50)
+    name: str = Field(..., min_length=1, max_length=120)
+    protocol: str = Field(..., min_length=1, max_length=30)
+    adapter_key: str = Field(..., min_length=1, max_length=60)
+    services: list[BillerServiceCreate] = Field(..., min_length=1)
+    reason: str = Field(..., min_length=1)
+
+
+class BillerCreateResponse(BaseModel):
+    biller_id: UUID
+    code: str
+    status: Literal["ACTIVE"]
 
 
 @router.get("", response_model=list[BillerCatalogResponse])
@@ -107,3 +139,105 @@ def list_billers(
             )
             for biller in billers
         ]
+
+
+@router.post(
+    "",
+    response_model=BillerCreateResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_biller(
+    body: BillerCreateRequest,
+    actor_id: UUID = Depends(require_admin),
+    session_factory: sessionmaker = Depends(get_session_factory),
+) -> BillerCreateResponse:
+    for service in body.services:
+        if service.max_amount < service.min_amount:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="max_amount must be greater than or equal to min_amount",
+            )
+
+    biller = Biller(
+        code=body.code,
+        name=body.name,
+        protocol=body.protocol,
+        adapter_key=body.adapter_key,
+        is_active=True,
+    )
+    after_state = {
+        "code": body.code,
+        "name": body.name,
+        "protocol": body.protocol,
+        "adapter_key": body.adapter_key,
+        "services": [
+            {
+                "code": service.code,
+                "name": service.name,
+                "min_amount": str(service.min_amount),
+                "max_amount": str(service.max_amount),
+                "required_fields": [
+                    {
+                        "field_name": field.field_name,
+                        "field_type": field.field_type,
+                        "is_required": field.is_required,
+                    }
+                    for field in service.required_fields
+                ],
+            }
+            for service in body.services
+        ],
+    }
+
+    with session_factory() as session:
+        try:
+            session.add(biller)
+            session.flush()
+            biller_id = biller.biller_id
+            for service_input in body.services:
+                service = BillerService(
+                    biller_id=biller_id,
+                    code=service_input.code,
+                    name=service_input.name,
+                    min_amount=service_input.min_amount,
+                    max_amount=service_input.max_amount,
+                    is_active=True,
+                )
+                session.add(service)
+                session.flush()
+                session.add_all(
+                    [
+                        BillerRequiredField(
+                            service_id=service.service_id,
+                            field_name=field.field_name,
+                            field_type=field.field_type,
+                            is_required=field.is_required,
+                        )
+                        for field in service_input.required_fields
+                    ]
+                )
+
+            session.add(
+                AuditLog(
+                    actor_id=actor_id,
+                    actor_type="ADMIN",
+                    action="BILLER_CREATE",
+                    entity_type="BILLER",
+                    entity_id=biller_id,
+                    reason=body.reason,
+                    after_state=after_state,
+                )
+            )
+            session.commit()
+        except IntegrityError as exc:
+            session.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Biller or service configuration already exists",
+            ) from exc
+
+    return BillerCreateResponse(
+        biller_id=biller_id,
+        code=body.code,
+        status="ACTIVE",
+    )
