@@ -5,13 +5,16 @@ import uuid
 
 import pytest
 
-pytestmark = pytest.mark.usefixtures("clean_fraud_tables")
+
 from sqlalchemy import text
 
 from app.fraud.domain.chain import FraudRejection
 from app.fraud.domain.service import SqlFraudCheckService
 
+pytestmark = pytest.mark.usefixtures("clean_fraud_tables")
+
 CAIRO = ZoneInfo("Africa/Cairo")
+
 
 
 def test_cairo_midnight_starts_a_new_daily_limit_day(

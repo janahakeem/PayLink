@@ -94,6 +94,7 @@ def insert_payment(engine):
         payment_id=None,
     ):
         payment_id = payment_id or uuid.uuid4()
+        unknown_since = created_at if status == "UNKNOWN" else None
         with engine.begin() as conn:
             conn.execute(
                 text(
@@ -103,8 +104,7 @@ def insert_payment(engine):
                     "retry_count, unknown_since, created_at, updated_at) "
                     "VALUES (:payment_id, :wallet_id, NULL, :agent_id, :key, "
                     "'BILL-REF', :amount, :fee, :total, :status, 0, "
-                    "CASE WHEN :status = 'UNKNOWN' THEN :created_at ELSE NULL END, "
-                    ":created_at, :created_at)"
+                    ":unknown_since, :created_at, :created_at)"
                 ),
                 {
                     "payment_id": payment_id,
@@ -115,6 +115,7 @@ def insert_payment(engine):
                     "fee": service_fee,
                     "total": amount + service_fee,
                     "status": status,
+                    "unknown_since": unknown_since,
                     "created_at": created_at,
                 },
             )
