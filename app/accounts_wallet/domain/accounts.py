@@ -11,7 +11,9 @@ from sqlalchemy.exc import IntegrityError
 
 from app.common.errors import WalletError
 
-LIMITS_PATH = Path(__file__).resolve().parents[2] / "config" / "limits.json"
+
+# From app/accounts_wallet/domain/accounts.py -> .parent is domain/, .parent.parent is accounts_wallet/
+LIMITS_PATH = Path(__file__).resolve().parent.parent / "config" / "limits.json"
 
 
 class AccountService:

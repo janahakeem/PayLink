@@ -8,7 +8,7 @@ from alembic.config import Config
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker
 
-from app.accounts_wallet.service import WalletService
+from app.accounts_wallet.domain.service import WalletService
 
 TEST_DB_URL = os.getenv(
     "TEST_DATABASE_URL",

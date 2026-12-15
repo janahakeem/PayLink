@@ -4,7 +4,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import text
 
-from app.accounts_wallet.accounts import AccountService
+from app.accounts_wallet.domain.accounts import AccountService
 from app.common.errors import WalletError
 
 

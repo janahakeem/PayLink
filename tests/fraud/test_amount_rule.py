@@ -2,8 +2,8 @@ from decimal import Decimal
 
 import pytest
 
-from app.fraud.chain import FraudContext, FraudRejection
-from app.fraud.rules import AmountRangeRule
+from app.fraud.domain.chain import FraudContext, FraudRejection
+from app.fraud.domain.rules import AmountRangeRule
 
 
 def ctx(amount):

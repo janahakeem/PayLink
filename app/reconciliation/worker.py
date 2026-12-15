@@ -8,7 +8,7 @@ import os
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.accounts_wallet.service import WalletService
+from app.accounts_wallet.domain.service import WalletService
 from app.fees.domain.payout import CommissionPayoutService
 from app.fees.store import SqlFeeConfigStore
 from app.messaging.domain.events import (
