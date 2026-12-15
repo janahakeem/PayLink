@@ -49,9 +49,9 @@ def wallet_service(engine):
 
 @pytest.fixture
 def make_wallet(engine):
-    """Create a customer + wallet, optionally with a starting available balance."""
+    """Create a user (CUSTOMER by default) + wallet, optionally pre-funded."""
 
-    def _make(available: Decimal = Decimal("0.00")):
+    def _make(available: Decimal = Decimal("0.00"), role: str = "CUSTOMER"):
         user_id, wallet_id = uuid.uuid4(), uuid.uuid4()
         tag = uuid.uuid4().hex[:20]
         with engine.begin() as conn:
@@ -59,9 +59,9 @@ def make_wallet(engine):
                 text(
                     "INSERT INTO users (user_id, full_name, phone_number, national_id, "
                     "password_hash, role, verification_level, account_status) "
-                    "VALUES (:u, 'Test User', :t, :t, 'x', 'CUSTOMER', 'BASIC', 'ACTIVE')"
+                    "VALUES (:u, 'Test User', :t, :t, 'x', :role, 'BASIC', 'ACTIVE')"
                 ),
-                {"u": user_id, "t": tag},
+                {"u": user_id, "t": tag, "role": role},
             )
             conn.execute(
                 text(
