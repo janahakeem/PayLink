@@ -73,6 +73,7 @@ def _seed_payment(
     status: str,
     created_at: datetime,
     unknown_since: datetime | None = None,
+    service_id=None,
 ) -> tuple[object, str]:
     payment_id = uuid4()
     with session_factory() as session:
@@ -80,6 +81,7 @@ def _seed_payment(
             Payment(
                 payment_id=payment_id,
                 wallet_id=wallet_id,
+                service_id=service_id,
                 idempotency_key=str(uuid4()),
                 bill_reference="METER-1",
                 amount=amount,
@@ -119,11 +121,18 @@ def test_report_store_persists_and_reconstructs_full_report(db_session_factory):
 
 
 def test_payment_reader_filters_by_cairo_day(db_session_factory):
+    electro_service_id = _seed_biller_service(
+        db_session_factory,
+        code="ELECTROCO",
+        name="ElectroCo",
+        service_code="ELECTRICITY",
+    )
     wallet_id = uuid4()
     # 2026-12-10 00:30 Cairo (2026-12-09 22:30 UTC) belongs to 2026-12-10
     _, ref_in_day = _seed_payment(
         db_session_factory,
         wallet_id=wallet_id,
+        service_id=electro_service_id,
         amount=Decimal("350.00"),
         fee=Decimal("2.50"),
         status="COMPLETED",
@@ -133,6 +142,7 @@ def test_payment_reader_filters_by_cairo_day(db_session_factory):
     _seed_payment(
         db_session_factory,
         wallet_id=wallet_id,
+        service_id=electro_service_id,
         amount=Decimal("100.00"),
         fee=Decimal("2.50"),
         status="COMPLETED",
@@ -148,6 +158,12 @@ def test_payment_reader_filters_by_cairo_day(db_session_factory):
 
 
 def test_end_to_end_reconciliation_with_sql_stores_and_fake_wallet(db_session_factory):
+    electro_service_id = _seed_biller_service(
+        db_session_factory,
+        code="ELECTROCO",
+        name="ElectroCo",
+        service_code="ELECTRICITY",
+    )
     wallet_id = uuid4()
     wallet = FakeWallet(Decimal("1000.00"))
     created = datetime(2026, 12, 10, 12, 0, tzinfo=CAIRO_TZ)
@@ -155,6 +171,7 @@ def test_end_to_end_reconciliation_with_sql_stores_and_fake_wallet(db_session_fa
     p_confirm_id, p_confirm_ref = _seed_payment(
         db_session_factory,
         wallet_id=wallet_id,
+        service_id=electro_service_id,
         amount=Decimal("350.00"),
         fee=Decimal("2.50"),
         status="UNKNOWN",
@@ -164,6 +181,7 @@ def test_end_to_end_reconciliation_with_sql_stores_and_fake_wallet(db_session_fa
     p_fail_id, p_fail_ref = _seed_payment(
         db_session_factory,
         wallet_id=wallet_id,
+        service_id=electro_service_id,
         amount=Decimal("120.00"),
         fee=Decimal("2.50"),
         status="UNKNOWN",
@@ -173,6 +191,7 @@ def test_end_to_end_reconciliation_with_sql_stores_and_fake_wallet(db_session_fa
     p_failed_id, p_failed_ref = _seed_payment(
         db_session_factory,
         wallet_id=wallet_id,
+        service_id=electro_service_id,
         amount=Decimal("200.00"),
         fee=Decimal("2.50"),
         status="FAILED",
@@ -212,3 +231,101 @@ def test_end_to_end_reconciliation_with_sql_stores_and_fake_wallet(db_session_fa
             "SETTLEMENT_CONFIRMED",
             "SETTLEMENT_NOT_FOUND",
         }
+
+
+def _seed_biller_service(session_factory, *, code: str, name: str, service_code: str):
+    biller_id = uuid4()
+    service_id = uuid4()
+    with session_factory() as session:
+        session.add(
+            Biller(
+                biller_id=biller_id,
+                code=code,
+                name=name,
+                protocol="REST_JSON",
+                adapter_key=code.lower(),
+                is_active=True,
+            )
+        )
+        session.add(
+            BillerService(
+                service_id=service_id,
+                biller_id=biller_id,
+                code=service_code,
+                name=service_code.title(),
+                min_amount=Decimal("5.00"),
+                max_amount=Decimal("10000.00"),
+                is_active=True,
+            )
+        )
+        session.commit()
+    return service_id
+
+
+def test_reconciliation_ignores_other_billers_payments(db_session_factory):
+    electro_service_id = _seed_biller_service(
+        db_session_factory,
+        code="ELECTROCO",
+        name="ElectroCo",
+        service_code="ELECTRICITY",
+    )
+    aqua_service_id = _seed_biller_service(
+        db_session_factory,
+        code="AQUACO",
+        name="AquaCo",
+        service_code="WATER",
+    )
+
+    wallet_id = uuid4()
+    wallet = FakeWallet(Decimal("1000.00"))
+    created = datetime(2026, 12, 10, 12, 0, tzinfo=CAIRO_TZ)
+
+    _, electro_ref = _seed_payment(
+        db_session_factory,
+        wallet_id=wallet_id,
+        service_id=electro_service_id,
+        amount=Decimal("350.00"),
+        fee=Decimal("2.50"),
+        status="COMPLETED",
+        created_at=created,
+    )
+    aqua_completed_id, _ = _seed_payment(
+        db_session_factory,
+        wallet_id=wallet_id,
+        service_id=aqua_service_id,
+        amount=Decimal("200.00"),
+        fee=Decimal("2.50"),
+        status="COMPLETED",
+        created_at=created,
+    )
+    aqua_unknown_id, aqua_unknown_ref = _seed_payment(
+        db_session_factory,
+        wallet_id=wallet_id,
+        service_id=aqua_service_id,
+        amount=Decimal("150.00"),
+        fee=Decimal("2.50"),
+        status="UNKNOWN",
+        created_at=created,
+        unknown_since=created,
+    )
+    wallet.hold(wallet_id, Decimal("152.50"), aqua_unknown_ref)
+
+    csv_text = f"{electro_ref},350.00,2026-12-10\nTOTAL,1,350.00\n"
+    service = ReconciliationService(
+        payments=SqlPaymentReader(db_session_factory),
+        resolver=SqlUnknownPaymentResolver(db_session_factory, wallet),
+        reports=SqlReconciliationReportStore(db_session_factory),
+    )
+
+    report = service.run("ElectroCo", date(2026, 12, 10), csv_text)
+
+    assert report.file_status == SettlementFileStatus.VALID
+    assert report.differences == ()
+    assert report.instructions == ()
+    assert aqua_unknown_ref not in wallet.released
+    assert wallet.held[aqua_unknown_ref] == Decimal("152.50")
+
+    with db_session_factory() as session:
+        assert session.get(Payment, aqua_completed_id).status == "COMPLETED"
+        assert session.get(Payment, aqua_unknown_id).status == "UNKNOWN"
+        assert session.execute(select(AuditLog)).scalars().all() == []

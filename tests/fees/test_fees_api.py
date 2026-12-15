@@ -179,3 +179,46 @@ def test_admin_can_set_and_clear_promotion(api_client):
 
     rules_resp = client.get("/api/v1/fees/rules")
     assert rules_resp.json()["active_promotion"] is None
+
+
+def test_admin_endpoints_reject_missing_actor_id_without_saving_audit(api_client):
+    client, factory = api_client
+
+    rule_resp = client.put(
+        "/api/v1/fees/rules/ElectroCo",
+        headers={"X-Actor-Role": "ADMIN"},
+        json={
+            "rule_name": "electricity",
+            "fee_type": "fixed",
+            "fee_value": "9.00",
+            "reason": "MISSING_ACTOR",
+        },
+    )
+    assert rule_resp.status_code == 400
+
+    blank_resp = client.put(
+        "/api/v1/fees/promotion",
+        headers={"X-Actor-Role": "ADMIN", "X-Actor-Id": "   "},
+        json={
+            "biller_code": "ElectroCo",
+            "start_date": "2026-12-10",
+            "end_date": "2026-12-20",
+            "reason": "MISSING_ACTOR",
+        },
+    )
+    assert blank_resp.status_code == 400
+
+    delete_resp = client.delete(
+        "/api/v1/fees/promotion",
+        headers={"X-Actor-Role": "ADMIN"},
+        params={"reason": "MISSING_ACTOR"},
+    )
+    assert delete_resp.status_code == 400
+
+    rules_resp = client.get("/api/v1/fees/rules")
+    by_biller = {r["biller_code"]: r for r in rules_resp.json()["rules"]}
+    assert Decimal(by_biller["ElectroCo"]["fee_value"]) == Decimal("2.50")
+    assert rules_resp.json()["active_promotion"] is None
+
+    with factory() as session:
+        assert session.execute(select(AuditLog)).scalars().all() == []

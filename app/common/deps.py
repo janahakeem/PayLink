@@ -34,16 +34,19 @@ def get_wallet_port() -> WalletPort:
 def require_admin(
     x_actor_role: str | None = Header(default=None),
     x_actor_id: str | None = Header(default=None),
-) -> UUID | None:
+) -> UUID:
     if (x_actor_role or "").upper() != "ADMIN":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only administrators can modify fee rules or promotions",
         )
-    if x_actor_id is None:
-        return None
+    if x_actor_id is None or not x_actor_id.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="X-Actor-Id header is required",
+        )
     try:
-        return UUID(x_actor_id)
+        return UUID(x_actor_id.strip())
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

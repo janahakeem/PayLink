@@ -52,6 +52,9 @@ class NotificationDispatcher:
     ) -> None:
         self._providers = providers
         self._policy = policy
+        # Note: default time.sleep blocks the caller thread; when running inside a
+        # pika BlockingConnection worker with production delays (up to 300s), this can
+        # exceed RabbitMQ's 60s heartbeat timeout. NOTIFICATION_PROFILE=test avoids it.
         self._sleep = sleep or (lambda delay: time.sleep(delay.total_seconds()))
         self._store = store
 

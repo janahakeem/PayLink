@@ -68,6 +68,9 @@ def main() -> None:
     )
     handler = build_notification_handler()
     bus = RabbitMQEventBus()
+    # Limitation: production retry delays (10s, 60s, 300s) use blocking time.sleep
+    # inside RabbitMQEventBus's BlockingConnection consumer, which may exceed AMQP's
+    # default 60s heartbeat if a provider stays down. Use NOTIFICATION_PROFILE=test in demos/CI.
     bus.consume(
         queue_name=NOTIFICATIONS_QUEUE,
         routing_keys=[PAYMENT_FINISHED_EVENT],

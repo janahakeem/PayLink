@@ -1,6 +1,6 @@
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlalchemy import select, text
 
@@ -59,6 +59,7 @@ def test_notification_store_persists_with_real_payment_in_postgres(
             Payment(
                 payment_id=payment_id,
                 wallet_id=wallet_id,
+                service_id=UUID("00000000-0000-0000-0000-000000000211"),
                 idempotency_key=str(uuid4()),
                 bill_reference="METER-1",
                 amount=Decimal("350.00"),
@@ -110,6 +111,7 @@ def test_reconciliation_sql_adapters_end_to_end_in_postgres(
             Payment(
                 payment_id=payment_id,
                 wallet_id=wallet_id,
+                service_id=UUID("00000000-0000-0000-0000-000000000211"),
                 idempotency_key=str(uuid4()),
                 bill_reference="METER-1",
                 amount=Decimal("350.00"),

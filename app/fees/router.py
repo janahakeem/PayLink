@@ -130,7 +130,7 @@ def list_fee_rules(
 def upsert_fee_rule(
     biller_code: str,
     body: FeeRuleUpsertRequest,
-    actor_id: UUID | None = Depends(require_admin),
+    actor_id: UUID = Depends(require_admin),
     session_factory: sessionmaker = Depends(get_session_factory),
 ) -> dict:
     store = SqlFeeConfigStore(session_factory)
@@ -158,7 +158,7 @@ def upsert_fee_rule(
 @router.put("/promotion")
 def set_promotion(
     body: PromotionSetRequest,
-    actor_id: UUID | None = Depends(require_admin),
+    actor_id: UUID = Depends(require_admin),
     session_factory: sessionmaker = Depends(get_session_factory),
 ) -> dict:
     store = SqlFeeConfigStore(session_factory)
@@ -186,7 +186,7 @@ def set_promotion(
 @router.delete("/promotion")
 def clear_promotion(
     reason: str = Query(..., min_length=1),
-    actor_id: UUID | None = Depends(require_admin),
+    actor_id: UUID = Depends(require_admin),
     session_factory: sessionmaker = Depends(get_session_factory),
 ) -> dict:
     SqlFeeConfigStore(session_factory).clear_promotion(
