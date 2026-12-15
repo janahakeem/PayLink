@@ -77,7 +77,7 @@ def clean_payments(engine):
     with engine.begin() as conn:
         conn.execute(
             text(
-                "TRUNCATE biller_callbacks, notifications, ledger_entries, payments, account_blocks "
+                "TRUNCATE biller_callbacks, notifications, ledger_entries, payments, account_blocks, "
                 "reconciliation_differences, reconciliation_resolutions, "
                 "reconciliation_reports, fee_promotions, audit_logs"
             )

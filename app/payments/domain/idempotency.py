@@ -5,11 +5,11 @@ from uuid import uuid4
 from app.common.domain.clock import CAIRO_TZ
 from app.common.errors import InsufficientFunds
 from app.fraud.domain.chain import FraudRejection
-from app.payements.domain.ports import FraudChecker
 from app.payments.domain.lifecycle import PaymentStatus, transition
 from app.payments.domain.ports import (
     BillerOutcome,
     BillerPort,
+    FraudChecker,
     IdempotencyConflict,
     IdempotencyStore,
     PaymentInProgress,
@@ -32,14 +32,15 @@ class PaymentService:
         store: IdempotencyStore,
         wallet: WalletPort,
         biller: BillerPort,
-        fraud_checker: FraudChecker | None = None,
         clock: Callable[[], datetime] | None = None,
+        fraud_checker: FraudChecker | None = None,
     ) -> None:
         self._store = store
         self._wallet = wallet
         self._biller = biller
         self._clock = clock or (lambda: datetime.now(CAIRO_TZ))
         self._fraud_checker = fraud_checker
+
     def submit(self, request: PaymentRequest) -> PaymentResult:
         created, record = self._store.get_or_reserve(request, uuid4())
         if not created:

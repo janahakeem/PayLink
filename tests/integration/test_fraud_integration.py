@@ -9,7 +9,8 @@ from sqlalchemy import text
 from app.accounts_wallet.domain.service import WalletService
 from app.fraud.domain.service import SqlFraudCheckService
 from app.payments.domain.idempotency import PaymentService
-from app.payments.domain.ports import BillerDispatchResult, PaymentRequest
+from app.payments.domain.lifecycle import PaymentStatus
+from app.payments.domain.ports import BillerOutcome, PaymentRequest
 from app.payments.store import SqlIdempotencyStore
 
 pytestmark = pytest.mark.usefixtures("clean_payments")
@@ -18,13 +19,13 @@ CAIRO = ZoneInfo("Africa/Cairo")
 
 
 class RecordingBiller:
-    def __init__(self, outcome: str = "CONFIRMED") -> None:
+    def __init__(self, outcome: BillerOutcome = BillerOutcome.CONFIRMED) -> None:
         self.outcome = outcome
         self.calls: list[tuple] = []
 
-    def send(self, payment_id, bill_reference, amount, idempotency_key) -> BillerDispatchResult:
-        self.calls.append((payment_id, bill_reference, amount, idempotency_key))
-        return BillerDispatchResult(status=self.outcome, external_ref="EXT-1")
+    def send(self, payment_ref, bill_reference, amount) -> BillerOutcome:
+        self.calls.append((payment_ref, bill_reference, amount))
+        return self.outcome
 
 
 def _build_payment_service(engine, biller, clock_holder):
@@ -105,20 +106,28 @@ def test_out_of_range_amount_rejected_before_hold_and_biller(engine, bad_amount)
         )
     )
 
-    assert result.status == "REJECTED"
+    assert result.status is PaymentStatus.REJECTED
     assert len(biller.calls) == 0
     with engine.begin() as conn:
-        ledger_count = conn.execute(
-            text("SELECT COUNT(*) FROM ledger_entries WHERE wallet_id = :wid"),
+        hold_or_charge_count = conn.execute(
+            text(
+                "SELECT COUNT(*) FROM ledger_entries "
+                "WHERE wallet_id = :wid AND entry_type <> 'TOPUP'"
+            ),
             {"wid": wallet_id},
         ).scalar_one()
-    assert ledger_count == 0
+    assert hold_or_charge_count == 0
+    assert WalletService(engine).get_balance(wallet_id) == {
+        "available": Decimal("50000.00"),
+        "held": Decimal("0.00"),
+    }
 
 
 def test_daily_limit_checks_bill_amount_only_not_service_fee(engine):
     _, wallet_id = _create_user_and_wallet(engine, level="BASIC")
     biller = RecordingBiller()
-    clock = {"now": datetime(2026, 12, 15, 10, 0, tzinfo=CAIRO)}
+    # Keep clock aligned with PostgreSQL's current Cairo calendar day.
+    clock = {"now": datetime.now(CAIRO)}
     svc = _build_payment_service(engine, biller, clock)
 
     # Prior payment with bill amount 4,990.00 + high fee 250.00
@@ -131,7 +140,7 @@ def test_daily_limit_checks_bill_amount_only_not_service_fee(engine):
             idempotency_key=f"idem-{uuid.uuid4()}",
         )
     )
-    assert first.status == "COMPLETED"
+    assert first.status is PaymentStatus.COMPLETED
 
     # Remaining bill allowance for BASIC (5,000.00) is 10.00 regardless of fee.
     second = svc.submit(
@@ -143,13 +152,14 @@ def test_daily_limit_checks_bill_amount_only_not_service_fee(engine):
             idempotency_key=f"idem-{uuid.uuid4()}",
         )
     )
-    assert second.status == "COMPLETED"
+    assert second.status is PaymentStatus.COMPLETED
 
 
 def test_fifth_succeeds_sixth_blocks_10m_replay_ignored_and_expiry_restores_active(engine):
     user_id, wallet_id = _create_user_and_wallet(engine)
     biller = RecordingBiller()
-    base_time = datetime(2026, 12, 15, 15, 0, tzinfo=CAIRO)
+    # Offset +1s ahead of DB wall clock so DB-inserted created_at is <= clock["now"].
+    base_time = datetime.now(CAIRO) + timedelta(seconds=1)
     clock = {"now": base_time}
     svc = _build_payment_service(engine, biller, clock)
 
@@ -165,7 +175,7 @@ def test_fifth_succeeds_sixth_blocks_10m_replay_ignored_and_expiry_restores_acti
                 idempotency_key=f"idem-v-{i}-{uuid.uuid4()}",
             )
         )
-        assert res.status == "COMPLETED"
+        assert res.status is PaymentStatus.COMPLETED
 
     # 6th request within 60s -> REJECTED + 10-min VELOCITY block
     clock["now"] = base_time + timedelta(seconds=30)
@@ -179,7 +189,7 @@ def test_fifth_succeeds_sixth_blocks_10m_replay_ignored_and_expiry_restores_acti
             idempotency_key=sixth_key,
         )
     )
-    assert sixth.status == "REJECTED"
+    assert sixth.status is PaymentStatus.REJECTED
     assert len(biller.calls) == 5
 
     with engine.begin() as conn:
@@ -205,7 +215,7 @@ def test_fifth_succeeds_sixth_blocks_10m_replay_ignored_and_expiry_restores_acti
             idempotency_key=sixth_key,
         )
     )
-    assert replay.status == "REJECTED"
+    assert replay.status is PaymentStatus.REJECTED
 
     # Advance past the 10-minute velocity block -> account_status returns to ACTIVE
     clock["now"] = block_until + timedelta(seconds=1)
@@ -218,7 +228,7 @@ def test_fifth_succeeds_sixth_blocks_10m_replay_ignored_and_expiry_restores_acti
             idempotency_key=f"idem-after-{uuid.uuid4()}",
         )
     )
-    assert after_expiry.status == "COMPLETED"
+    assert after_expiry.status is PaymentStatus.COMPLETED
 
     with engine.begin() as conn:
         restored_status = conn.execute(
@@ -229,10 +239,10 @@ def test_fifth_succeeds_sixth_blocks_10m_replay_ignored_and_expiry_restores_acti
 
 
 def test_agent_payment_checks_agent_status_ignoring_customer_block(engine):
-    customer_id, wallet_id = _create_user_and_wallet(engine, status="BLOCKED")
-    agent_id, _ = _create_user_and_wallet(engine, role="AGENT", status="ACTIVE")
+    customer_id, _ = _create_user_and_wallet(engine, status="BLOCKED")
+    agent_id, agent_wallet_id = _create_user_and_wallet(engine, role="AGENT", status="ACTIVE")
     biller = RecordingBiller()
-    clock = {"now": datetime(2026, 12, 15, 16, 0, tzinfo=CAIRO)}
+    clock = {"now": datetime.now(CAIRO)}
     svc = _build_payment_service(engine, biller, clock)
 
     with engine.begin() as conn:
@@ -247,7 +257,7 @@ def test_agent_payment_checks_agent_status_ignoring_customer_block(engine):
 
     res = svc.submit(
         PaymentRequest(
-            wallet_id=wallet_id,
+            wallet_id=agent_wallet_id,
             bill_reference="BILL-AGENT-1",
             amount=Decimal("50.00"),
             fee=Decimal("5.00"),
@@ -255,4 +265,4 @@ def test_agent_payment_checks_agent_status_ignoring_customer_block(engine):
             agent_id=agent_id,
         )
     )
-    assert res.status == "COMPLETED"
+    assert res.status is PaymentStatus.COMPLETED

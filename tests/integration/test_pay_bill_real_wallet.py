@@ -3,7 +3,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 from app.common.domain.clock import CAIRO_TZ
-from app.fraud.service import SqlFraudCheckService
+from app.fraud.domain.service import SqlFraudCheckService
 from app.payments.domain.idempotency import PaymentService
 from app.payments.domain.lifecycle import PaymentStatus
 from app.payments.domain.ports import BillerOutcome, PaymentRequest
