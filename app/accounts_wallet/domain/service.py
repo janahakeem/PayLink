@@ -11,11 +11,36 @@ from app.common.system_accounts import (
     FEE_INCOME_WALLET_ID,
 )
 
+# Audit "who" for money moves on PayLink's own wallets (US-25 E1).
+SYSTEM_ACTOR_TYPE = "SYSTEM:PaymentSettlement"
+
+# Structured audit "why" for each kind of ledger entry (US-25 N1).
+_DEFAULT_REASONS = {
+    "HOLD": "PAYMENT_HOLD",
+    "RELEASE": "PAYMENT_RELEASE",
+    "CAPTURE": "PAYMENT_CAPTURE",
+    "FEE": "SERVICE_FEE",
+    "TOPUP": "WALLET_TOPUP",
+    "REFUND": "PAYMENT_REFUND",
+    "COMMISSION": "AGENT_COMMISSION",
+}
+
+
+def _money(value: Decimal) -> str:
+    """Two-decimal text, matching the NUMERIC(18,2) ledger column."""
+    return str(Decimal(value).quantize(Decimal("0.01")))
+
 
 class WalletService:
     """Public interface of the Accounts & Wallet module.
 
     Other modules (payments, fees) must call only these methods.
+
+    Every money-moving method accepts optional keyword arguments
+    ``actor_id``, ``actor_type`` and ``reason_code``. They only change what is
+    written to the audit log: without them the actor is the wallet's owner (or
+    a system identity for PayLink's own wallets) and the reason is a default
+    code for the kind of entry.
     """
 
     def __init__(self, engine: Engine) -> None:
@@ -50,25 +75,50 @@ class WalletService:
             for r in rows
         ]
 
-    def hold(self, wallet_id: UUID, amount: Decimal, payment_ref: str) -> None:
+    def hold(
+        self,
+        wallet_id: UUID,
+        amount: Decimal,
+        payment_ref: str,
+        *,
+        actor_id: UUID | None = None,
+        actor_type: str | None = None,
+        reason_code: str | None = None,
+    ) -> None:
         """Move amount from available to held, atomically.
 
         Locks the wallet row first so concurrent holds are serialized.
-        Raises InsufficientFunds if available balance is less than amount.
+        Raises WalletError for a non-positive amount or a missing or inactive
+        wallet, and InsufficientFunds if available is less than amount.
         """
+        if amount <= 0:
+            raise WalletError("hold amount must be positive")
+        self._check_actor(actor_id, actor_type)
         with self._engine.begin() as conn:
             # Lock the wallet row so concurrent holds run one after the other
-            self._lock_wallet(conn, wallet_id)
+            self._lock_active_wallet(conn, wallet_id)
             if self._balance(conn, wallet_id)["available"] < amount:
                 raise InsufficientFunds(f"wallet {wallet_id} cannot hold {amount}")
-            for balance_type, signed in (("AVAILABLE", -amount), ("HELD", amount)):
+            written = [
                 self._insert_entry(
                     conn, wallet_id, "HOLD", balance_type, signed, payment_ref
                 )
-            self._audit_balance(conn, wallet_id, "HOLD", payment_ref)
+                for balance_type, signed in (("AVAILABLE", -amount), ("HELD", amount))
+            ]
+            self._audit_entries(
+                conn, written, payment_ref, actor_id, actor_type, reason_code
+            )
 
-    def release_hold(self, payment_ref: str) -> None:
+    def release_hold(
+        self,
+        payment_ref: str,
+        *,
+        actor_id: UUID | None = None,
+        actor_type: str | None = None,
+        reason_code: str | None = None,
+    ) -> None:
         """Move the held amount back to available (failed payment)."""
+        self._check_actor(actor_id, actor_type)
         with self._engine.begin() as conn:
             # Find the wallet and the amount originally moved to HELD.
             hold_rows = conn.execute(
@@ -86,7 +136,7 @@ class WalletService:
             if not hold_rows:
                 raise HoldNotFound(f"No hold found for payment {payment_ref}")
             if len(hold_rows) != 1:
-                raise ValueError(
+                raise WalletError(
                     f"Payment reference {payment_ref} belongs to multiple wallets"
                 )
 
@@ -94,7 +144,7 @@ class WalletService:
             held_amount = Decimal(held_amount)
 
             if held_amount <= 0:
-                raise ValueError(
+                raise WalletError(
                     f"No positive held amount found for payment {payment_ref}"
                 )
 
@@ -131,26 +181,43 @@ class WalletService:
             ).scalar_one()
 
             if already_captured:
-                raise ValueError(f"Payment {payment_ref} has already been captured")
+                raise WalletError(f"Payment {payment_ref} has already been captured")
 
             # Reverse the original hold using two new ledger entries.
-            for balance_type, signed in (
-                ("HELD", -held_amount),
-                ("AVAILABLE", held_amount),
-            ):
+            written = [
                 self._insert_entry(
                     conn, wallet_id, "RELEASE", balance_type, signed, payment_ref
                 )
-            self._audit_balance(conn, wallet_id, "RELEASE", payment_ref)
+                for balance_type, signed in (
+                    ("HELD", -held_amount),
+                    ("AVAILABLE", held_amount),
+                )
+            ]
+            self._audit_entries(
+                conn, written, payment_ref, actor_id, actor_type, reason_code
+            )
 
     def capture(
-        self, payment_ref: str, biller_amount: Decimal, fee_amount: Decimal
+        self,
+        payment_ref: str,
+        biller_amount: Decimal,
+        fee_amount: Decimal,
+        *,
+        actor_id: UUID | None = None,
+        actor_type: str | None = None,
+        reason_code: str | None = None,
     ) -> None:
         """Turn the hold into a final charge.
 
         Customer HELD -total, BILLER_SETTLEMENT AVAILABLE +biller_amount,
         FEE_INCOME AVAILABLE +fee_amount. Entries sum to zero.
+        Raises WalletError unless biller_amount > 0 and fee_amount >= 0.
         """
+        if biller_amount <= 0:
+            raise WalletError("capture biller_amount must be positive")
+        if fee_amount < 0:
+            raise WalletError("capture fee_amount must not be negative")
+        self._check_actor(actor_id, actor_type)
         total = biller_amount + fee_amount
         with self._engine.begin() as conn:
             row = conn.execute(
@@ -189,11 +256,13 @@ class WalletService:
             # amount <> 0 is enforced by a CHECK, so skip a zero fee (promotion)
             if fee_amount != 0:
                 entries.append((FEE_INCOME_WALLET_ID, "FEE", "AVAILABLE", fee_amount))
-            for w, entry_type, balance_type, amount in entries:
-                self._insert_entry(
-                    conn, w, entry_type, balance_type, amount, payment_ref
-                )
-            self._audit_balance(conn, wallet_id, "CAPTURE", payment_ref)
+            written = [
+                self._insert_entry(conn, w, entry_type, balance_type, amount, payment_ref)
+                for w, entry_type, balance_type, amount in entries
+            ]
+            self._audit_entries(
+                conn, written, payment_ref, actor_id, actor_type, reason_code
+            )
 
     _CREDIT_REASONS = {"TOPUP", "REFUND", "COMMISSION"}
 
@@ -203,17 +272,24 @@ class WalletService:
         amount: Decimal,
         reason: str,
         reference: str,
+        *,
+        actor_id: UUID | None = None,
+        actor_type: str | None = None,
+        reason_code: str | None = None,
     ) -> None:
         """Add money to available (top-up, refund, agent commission).
 
         Idempotent: the same (wallet, reason, reference) is applied once.
+        Raises WalletError for a bad amount or reason, or a missing or
+        inactive wallet.
         """
         if amount <= 0:
             raise WalletError("credit amount must be positive")
         if reason not in self._CREDIT_REASONS:
             raise WalletError(f"unknown credit reason {reason}")
+        self._check_actor(actor_id, actor_type)
         with self._engine.begin() as conn:
-            self._lock_wallet(conn, wallet_id)
+            self._lock_active_wallet(conn, wallet_id)
             already = conn.execute(
                 text(
                     "SELECT 1 FROM ledger_entries WHERE wallet_id = :w "
@@ -224,8 +300,14 @@ class WalletService:
             ).first()
             if already is not None:
                 return
-            self._insert_entry(conn, wallet_id, reason, "AVAILABLE", amount, reference)
-            self._audit_balance(conn, wallet_id, "CREDIT", reference)
+            written = [
+                self._insert_entry(
+                    conn, wallet_id, reason, "AVAILABLE", amount, reference
+                )
+            ]
+            self._audit_entries(
+                conn, written, reference, actor_id, actor_type, reason_code
+            )
 
     @staticmethod
     def _balance(conn, wallet_id: UUID) -> dict[str, Decimal]:
@@ -245,13 +327,14 @@ class WalletService:
     @staticmethod
     def _insert_entry(
         conn, wallet_id, entry_type, balance_type, amount, reference
-    ) -> None:
-        """Append one signed ledger entry."""
-        conn.execute(
+    ) -> tuple:
+        """Append one signed ledger entry; return what the audit row needs."""
+        entry_id = conn.execute(
             text(
                 "INSERT INTO ledger_entries (entry_id, wallet_id, entry_type, "
                 "balance_type, amount, reference) "
-                "VALUES (gen_random_uuid(), :w, :t, :b, :a, :r)"
+                "VALUES (gen_random_uuid(), :w, :t, :b, :a, :r) "
+                "RETURNING entry_id"
             ),
             {
                 "w": wallet_id,
@@ -260,34 +343,100 @@ class WalletService:
                 "a": amount,
                 "r": reference,
             },
-        )
+        ).scalar_one()
+        return entry_id, wallet_id, entry_type, balance_type, amount
 
     @staticmethod
-    def _lock_wallet(conn, wallet_id: UUID) -> None:
-        """Lock the wallet row until the transaction ends (serializes money moves)."""
-        conn.execute(
-            text("SELECT 1 FROM wallets WHERE wallet_id = :w FOR UPDATE"),
+    def _lock_wallet(conn, wallet_id: UUID) -> str | None:
+        """Lock the wallet row until the transaction ends (serializes money moves).
+
+        Returns the wallet status, or None if the wallet does not exist.
+        """
+        return conn.execute(
+            text("SELECT status FROM wallets WHERE wallet_id = :w FOR UPDATE"),
             {"w": wallet_id},
-        )
+        ).scalar_one_or_none()
 
+    def _lock_active_wallet(self, conn, wallet_id: UUID) -> None:
+        """Lock the wallet and require it to exist and be ACTIVE."""
+        status = self._lock_wallet(conn, wallet_id)
+        if status is None:
+            raise WalletError(f"wallet {wallet_id} not found")
+        if status != "ACTIVE":
+            raise WalletError(f"wallet {wallet_id} is {status}, not ACTIVE")
 
     @staticmethod
-    def _audit(conn, wallet_id: UUID, action: str, reason: str, after_state: dict) -> None:
-        """Append an audit record in the caller's transaction."""
-        conn.execute(
-            text(
-                "INSERT INTO audit_logs (audit_id, actor_id, actor_type, action, "
-                "entity_type, entity_id, reason, after_state) "
-                "VALUES (gen_random_uuid(), NULL, 'SYSTEM', :a, 'WALLET', :w, :r, "
-                "CAST(:s AS JSONB))"
-            ),
-            {"a": action, "w": wallet_id, "r": reason, "s": json.dumps(after_state)},
-        )
+    def _check_actor(actor_id: UUID | None, actor_type: str | None) -> None:
+        """An actor id is meaningless without saying what kind of actor it is."""
+        if actor_id is not None and actor_type is None:
+            raise WalletError("actor_type is required when actor_id is given")
 
-    def _audit_balance(self, conn, wallet_id: UUID, action: str, reason: str) -> None:
-        """Audit with the wallet balance as it is after the money move."""
-        balance = self._balance(conn, wallet_id)
-        self._audit(
-            conn, wallet_id, action, reason,
-            {k: str(v) for k, v in balance.items()},
-        )
+    @staticmethod
+    def _resolve_actor(conn, wallet_id: UUID) -> tuple[UUID | None, str]:
+        """Wallet owner as (user_id, role); PayLink's own wallets are SYSTEM."""
+        row = conn.execute(
+            text(
+                "SELECT u.user_id, u.role FROM wallets w "
+                "JOIN users u ON u.user_id = w.user_id WHERE w.wallet_id = :w"
+            ),
+            {"w": wallet_id},
+        ).first()
+        if row is None or row.role == "SYSTEM":
+            return None, SYSTEM_ACTOR_TYPE
+        return row.user_id, row.role
+
+    def _audit_entries(
+        self,
+        conn,
+        written: list[tuple],
+        reference: str,
+        actor_id: UUID | None,
+        actor_type: str | None,
+        reason_code: str | None,
+    ) -> None:
+        """Append one audit row per ledger entry, in the caller's transaction.
+
+        This is what makes US-25 N4 / NFR-5 hold: no entry exists without its
+        audit row. Balances in after_state are read once per wallet, after all
+        of that wallet's entries for this operation are in.
+        """
+        balances: dict[UUID, dict[str, Decimal]] = {}
+        actors: dict[UUID, tuple[UUID | None, str]] = {}
+        for entry_id, wallet_id, entry_type, balance_type, amount in written:
+            if wallet_id not in balances:
+                balances[wallet_id] = self._balance(conn, wallet_id)
+                actors[wallet_id] = (
+                    (actor_id, actor_type)
+                    if actor_type is not None
+                    else self._resolve_actor(conn, wallet_id)
+                )
+            who_id, who_type = actors[wallet_id]
+            if wallet_id == BILLER_SETTLEMENT_WALLET_ID and entry_type == "CAPTURE":
+                default_reason = "BILLER_SETTLEMENT"
+            else:
+                default_reason = _DEFAULT_REASONS[entry_type]
+            after_state = {
+                "wallet_id": str(wallet_id),
+                "reference": reference,
+                "entry_type": entry_type,
+                "balance_type": balance_type,
+                "amount": _money(amount),
+                "available": _money(balances[wallet_id]["available"]),
+                "held": _money(balances[wallet_id]["held"]),
+            }
+            conn.execute(
+                text(
+                    "INSERT INTO audit_logs (audit_id, actor_id, actor_type, "
+                    "action, entity_type, entity_id, reason, after_state) "
+                    "VALUES (gen_random_uuid(), :a, :t, :c, 'LEDGER_ENTRY', :e, "
+                    ":r, CAST(:s AS JSONB))"
+                ),
+                {
+                    "a": who_id,
+                    "t": who_type,
+                    "c": entry_type,
+                    "e": entry_id,
+                    "r": reason_code or default_reason,
+                    "s": json.dumps(after_state),
+                },
+            )
