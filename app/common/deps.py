@@ -1,5 +1,7 @@
-"""Shared FastAPI dependencies for DB, wallet, event bus, and admin auth."""
+"""Shared FastAPI dependencies for DB, wallet, event bus, fraud, and admin auth."""
 
+from collections.abc import Callable
+from datetime import datetime
 from functools import lru_cache
 from uuid import UUID
 
@@ -9,9 +11,12 @@ from sqlalchemy.orm import sessionmaker
 from app.accounts_wallet.domain.service import WalletService
 from app.common.db import get_engine
 from app.common.db import get_session_factory as _default_session_factory
+from app.fraud.domain.service import SqlFraudCheckService
 from app.messaging.domain.events import EventPublisher
 from app.messaging.rabbitmq import RabbitMQEventBus
-from app.payments.domain.ports import WalletPort
+from app.payments.domain.idempotency import PaymentService
+from app.payments.domain.ports import BillerPort, FraudChecker, WalletPort
+from app.payments.store import SqlIdempotencyStore
 
 
 def get_session_factory() -> sessionmaker:
@@ -29,6 +34,26 @@ def get_event_publisher() -> EventPublisher:
 
 def get_wallet_port() -> WalletPort:
     return WalletService(get_engine())
+
+
+def get_fraud_checker() -> FraudChecker:
+    return SqlFraudCheckService(get_engine())
+
+
+def build_payment_service(
+    biller: BillerPort,
+    clock: Callable[[], datetime] | None = None,
+) -> PaymentService:
+    store = SqlIdempotencyStore(get_session_factory())
+    wallet = get_wallet_port()
+    fraud_checker = get_fraud_checker()
+    return PaymentService(
+        store=store,
+        wallet=wallet,
+        biller=biller,
+        clock=clock,
+        fraud_checker=fraud_checker,
+    )
 
 
 def require_admin(

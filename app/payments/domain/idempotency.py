@@ -4,10 +4,12 @@ from uuid import uuid4
 
 from app.common.domain.clock import CAIRO_TZ
 from app.common.errors import InsufficientFunds
+from app.fraud.domain.chain import FraudRejection
 from app.payments.domain.lifecycle import PaymentStatus, transition
 from app.payments.domain.ports import (
     BillerOutcome,
     BillerPort,
+    FraudChecker,
     IdempotencyConflict,
     IdempotencyStore,
     PaymentInProgress,
@@ -31,11 +33,13 @@ class PaymentService:
         wallet: WalletPort,
         biller: BillerPort,
         clock: Callable[[], datetime] | None = None,
+        fraud_checker: FraudChecker | None = None,
     ) -> None:
         self._store = store
         self._wallet = wallet
         self._biller = biller
         self._clock = clock or (lambda: datetime.now(CAIRO_TZ))
+        self._fraud_checker = fraud_checker
 
     def submit(self, request: PaymentRequest) -> PaymentResult:
         created, record = self._store.get_or_reserve(request, uuid4())
@@ -60,6 +64,18 @@ class PaymentService:
     def _run(self, request: PaymentRequest, record: PaymentRecord) -> PaymentStatus:
         payment_ref = f"PAY-{record.payment_id}"
         status = PaymentStatus.INITIATED
+        if self._fraud_checker is not None:
+            occurred_at = self._clock() if self._clock is not None else None
+            try:
+                self._fraud_checker.check(
+                    wallet_id=request.wallet_id,
+                    amount=request.amount,
+                    occurred_at=occurred_at,
+                    agent_id=request.agent_id,
+                    payment_id=record.payment_id,
+                )
+            except FraudRejection:
+                return transition(status, "checks_failed")
         try:
             self._wallet.hold(request.wallet_id, request.total, payment_ref)
         except InsufficientFunds:

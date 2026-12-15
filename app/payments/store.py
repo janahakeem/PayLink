@@ -24,6 +24,7 @@ class SqlIdempotencyStore:
                 .values(
                     payment_id=payment_id,
                     wallet_id=request.wallet_id,
+                    agent_id=request.agent_id,
                     idempotency_key=request.idempotency_key,
                     bill_reference=request.bill_reference,
                     amount=request.amount,
