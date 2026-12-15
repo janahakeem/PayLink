@@ -57,6 +57,7 @@ class PayBillService:
                 amount=cmd.amount,
                 fee=fee,
                 idempotency_key=cmd.idempotency_key,
+                agent_id=cmd.agent_id,
             )
         )
         if not result.replayed:

@@ -34,6 +34,22 @@ class FinalOutcome(str, Enum):
     FAILED = "FAILED"
 
 
+class FraudChecker(Protocol):
+    """Port for pre-hold payment fraud validation."""
+
+    def check(
+        self,
+        wallet_id: UUID,
+        amount: Decimal,
+        occurred_at: datetime | None = None,
+        *,
+        agent_id: UUID | None = None,
+        payment_id: UUID | None = None,
+        is_replay: bool = False,
+    ) -> None:
+        """Raise FraudRejection when a payment violates fraud rules."""
+
+
 @dataclass(frozen=True)
 class PaymentRequest:
     wallet_id: UUID
@@ -41,6 +57,7 @@ class PaymentRequest:
     amount: Decimal
     fee: Decimal
     idempotency_key: str
+    agent_id: UUID | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.wallet_id, UUID):
