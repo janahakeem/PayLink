@@ -309,6 +309,56 @@ class WalletService:
                 conn, written, reference, actor_id, actor_type, reason_code
             )
 
+    def top_up(
+        self,
+        wallet_id: UUID,
+        amount: Decimal,
+        source: str,
+        reference: str,
+        confirmed: bool = True,
+        actor_id: UUID | None = None,
+    ) -> None:
+        """Fund a wallet by simulated CARD or confirmed AGENT_CASH, without a fee."""
+        from pathlib import Path
+
+        source = source.upper().strip() if isinstance(source, str) else ""
+        if source not in {"CARD", "AGENT_CASH"}:
+            raise WalletError("top-up source must be CARD or AGENT_CASH")
+        if not confirmed:
+            raise WalletError("top-up is not confirmed; no funds were credited")
+        if not isinstance(reference, str) or not reference.strip():
+            raise WalletError("top-up reference is required")
+        try:
+            value = Decimal(amount)
+            config_path = Path(__file__).resolve().parent.parent / "config" / "limits.json"
+            limits = json.loads(config_path.read_text(encoding="utf-8"))["top_up"]
+            minimum, maximum = Decimal(limits["min"]), Decimal(limits["max"])
+        except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+            raise WalletError("invalid top-up amount or limits configuration") from exc
+        if not value.is_finite() or value < minimum or value > maximum:
+            raise WalletError(f"top-up amount must be between {minimum} and {maximum}")
+        if value != value.quantize(Decimal("0.01")):
+            raise WalletError("top-up amount must have at most two decimal places")
+
+        if source == "AGENT_CASH" and actor_id is None:
+            raise WalletError("AGENT_CASH top-up requires an agent confirmation")
+        actor_type = None
+        if actor_id is not None:
+            with self._engine.connect() as conn:
+                actor = conn.execute(
+                    text("SELECT role, account_status FROM users WHERE user_id = :a"),
+                    {"a": actor_id},
+                ).first()
+            if actor is None or actor.account_status != "ACTIVE":
+                raise WalletError("top-up actor must be an active user")
+            if source == "AGENT_CASH" and actor.role != "AGENT":
+                raise WalletError("AGENT_CASH top-up must be confirmed by an AGENT")
+            actor_type = actor.role
+        self.credit(
+            wallet_id, value, "TOPUP", reference.strip(), actor_id=actor_id,
+            actor_type=actor_type, reason_code=f"WALLET_TOPUP_{source}",
+        )
+
     @staticmethod
     def _balance(conn, wallet_id: UUID) -> dict[str, Decimal]:
         """Sum signed ledger entries per balance type for one wallet."""
