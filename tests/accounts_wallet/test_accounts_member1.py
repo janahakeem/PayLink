@@ -7,7 +7,6 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from app.accounts_wallet.domain.accounts import AccountService
-from app.accounts_wallet.domain.service import WalletService
 from app.common.errors import WalletError
 from app.main import app
 
