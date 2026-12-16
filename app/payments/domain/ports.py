@@ -98,6 +98,7 @@ class UnknownItem:
     unknown_since: datetime
     retry_count: int
     agent_id: UUID | None = None
+    customer_id: UUID | None = None
 
 
 class WalletPort(Protocol):
