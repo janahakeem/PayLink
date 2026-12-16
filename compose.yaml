@@ -60,6 +60,30 @@ services:
       timeout: 5s
       retries: 5
 
+  topupnet-mock:
+    build:
+      context: .
+      dockerfile: mocks/topupnet/Dockerfile
+    container_name: paylink-topupnet-mock
+    ports:
+      - "${TOPUPNET_MOCK_PORT:-8103}:8000"
+    environment:
+      TOPUPNET_CALLBACK_DELAY_SECONDS: ${TOPUPNET_CALLBACK_DELAY_SECONDS:-0.25}
+      TOPUPNET_CALLBACK_RESULT: ${TOPUPNET_CALLBACK_RESULT:-success}
+      TOPUPNET_DUPLICATE_CALLBACK: ${TOPUPNET_DUPLICATE_CALLBACK:-false}
+      TOPUPNET_FAILURE_MODE: ${TOPUPNET_FAILURE_MODE:-none}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   notifications-worker:
     build: .
     container_name: paylink-notifications-worker
