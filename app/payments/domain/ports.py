@@ -97,6 +97,7 @@ class UnknownItem:
     fee: Decimal
     unknown_since: datetime
     retry_count: int
+    customer_id: UUID | None = None
 
 
 class WalletPort(Protocol):
