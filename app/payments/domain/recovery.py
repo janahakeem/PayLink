@@ -7,6 +7,7 @@ from app.payments.domain.lifecycle import PaymentStatus, transition
 from app.payments.domain.ports import (
     BillerOutcome,
     BillerPort,
+    CommissionPayoutPort,
     FinalOutcome,
     IdempotencyStore,
     PaymentNotifier,
@@ -24,11 +25,13 @@ class RecoveryService:
         store: IdempotencyStore,
         wallet: WalletPort,
         biller: BillerPort,
+        commission_payout: CommissionPayoutPort | None = None,
         notifier: PaymentNotifier | None = None,
     ) -> None:
         self._store = store
         self._wallet = wallet
         self._biller = biller
+        self._commission_payout = commission_payout
         self._notifier = notifier
 
     def run_due(self, now: datetime) -> int:
@@ -43,6 +46,15 @@ class RecoveryService:
             if answer is BillerOutcome.CONFIRMED:
                 self._wallet.capture(item.payment_ref, item.amount, item.fee)
                 self._store.save_status(item.payment_id, PaymentStatus.COMPLETED)
+                if self._commission_payout is not None:
+                    self._commission_payout.award_if_eligible(
+                        agent_wallet_id=(
+                            item.wallet_id if item.agent_id is not None else None
+                        ),
+                        payment_id=item.payment_id,
+                        status=PaymentStatus.COMPLETED.value,
+                        fee=item.fee,
+                    )
                 self._announce(item, FinalOutcome.COMPLETED, "")
             elif answer is BillerOutcome.REFUSED:
                 status = transition(PaymentStatus.UNKNOWN, "biller_refused")
