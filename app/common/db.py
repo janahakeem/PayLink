@@ -21,5 +21,9 @@ def get_engine() -> Engine:
     return create_engine(get_database_url())
 
 
+def reset_engine_cache() -> None:
+    get_engine.cache_clear()
+
+
 def get_session_factory() -> sessionmaker:
     return sessionmaker(bind=get_engine())

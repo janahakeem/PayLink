@@ -30,7 +30,7 @@ def clean_fraud_tables(engine):
     with engine.begin() as conn:
         conn.execute(
             text(
-                "TRUNCATE notifications, biller_callbacks, payments, ledger_entries, audit_logs, account_blocks"
+                "TRUNCATE payment_state_history, refund_requests, notifications, biller_callbacks, payments, ledger_entries, audit_logs, account_blocks"
             )
         )
         conn.execute(

@@ -17,4 +17,4 @@ class Promotion:
         return self._start <= paid_date <= self._end
 
     def applies_to(self, biller: str, paid_at: datetime) -> bool:
-        return biller == self._biller and self.is_active(paid_at)
+        return biller.strip().upper() == self._biller.strip().upper() and self.is_active(paid_at)
