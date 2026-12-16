@@ -1,4 +1,14 @@
 {
-  "daily_limit": {"BASIC": "5000.00", "VERIFIED": "30000.00"},
-  "single_payment": {"min": "5.00", "max": "10000.00"}
+  "daily_limit": {
+    "BASIC": "5000.00",
+    "VERIFIED": "30000.00"
+  },
+  "single_payment": {
+    "min": "5.00",
+    "max": "10000.00"
+  },
+  "top_up": {
+    "min": "10.00",
+    "max": "20000.00"
+  }
 }

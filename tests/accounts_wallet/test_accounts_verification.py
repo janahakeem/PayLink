@@ -24,6 +24,9 @@ def test_upgrade_to_verified_changes_level_and_audits(account_service, engine):
     admin_id, _ = account_service.register_customer(
         "Admin", "01099999999", "29001019999999", "S3cret!pass"
     )
+    with engine.begin() as conn:
+        conn.execute(text("UPDATE users SET role = 'ADMIN' WHERE user_id = :u"),
+                     {"u": admin_id})
 
     account_service.upgrade_to_verified(user_id, admin_id)
 
@@ -38,8 +41,13 @@ def test_upgrade_to_verified_changes_level_and_audits(account_service, engine):
             ),
             {"u": user_id},
         ).scalars().all()
+        actor_type = conn.execute(
+            text("SELECT actor_type FROM audit_logs WHERE entity_id = :u "
+                 "AND action = 'UPGRADE_TO_VERIFIED'"), {"u": user_id}
+        ).scalar_one()
     assert level == "VERIFIED"
     assert actions == ["REGISTER", "UPGRADE_TO_VERIFIED"]
+    assert actor_type == "ADMIN"
 
 
 def test_upgrade_unknown_user_is_rejected(account_service):
@@ -55,3 +63,19 @@ def test_daily_limits_come_from_config(account_service):
 def test_unknown_level_is_rejected(account_service):
     with pytest.raises(WalletError):
         account_service.daily_limit_for("GOLD")
+
+def test_upgrade_rejects_customer_actor(account_service):
+    user_id, _ = _register(account_service)
+
+    customer_id, _ = account_service.register_customer(
+        full_name="Another Customer",
+        phone="01012345679",
+        national_id="29001011234568",
+        password="S3cret!pass",
+    )
+
+    with pytest.raises(WalletError):
+        account_service.upgrade_to_verified(
+            user_id=user_id,
+            actor_id=customer_id,
+        )
