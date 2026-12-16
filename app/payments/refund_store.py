@@ -1,9 +1,15 @@
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 
+from app.accounts_wallet.models import AuditLog, User
 from app.payments.domain.lifecycle import PaymentStatus
-from app.payments.domain.refund import PaymentSnapshot, RefundRequest, RefundStatus
+from app.payments.domain.refund import (
+    PaymentSnapshot,
+    RefundNotAllowed,
+    RefundRequest,
+    RefundStatus,
+)
 from app.payments.models import Payment, RefundRequestRow
 
 
@@ -62,16 +68,76 @@ class SqlRefundStore:
 
     def save(self, refund: RefundRequest) -> None:
         with self._session_factory() as session:
-            session.merge(
-                RefundRequestRow(
-                    refund_id=refund.refund_id,
-                    payment_id=refund.payment_id,
-                    status=refund.status.value,
-                    reason=refund.reason,
-                    requested_at=refund.requested_at,
-                    decided_at=refund.decided_at,
-                    decided_by=refund.decided_by,
-                    decision_reason_code=refund.decision_reason_code,
+            existing = session.execute(
+                select(RefundRequestRow)
+                .where(RefundRequestRow.refund_id == refund.refund_id)
+                .with_for_update()
+            ).scalar_one_or_none()
+
+            if existing is None:
+                session.add(
+                    RefundRequestRow(
+                        refund_id=refund.refund_id,
+                        payment_id=refund.payment_id,
+                        status=refund.status.value,
+                        reason=refund.reason,
+                        requested_at=refund.requested_at,
+                        decided_at=refund.decided_at,
+                        decided_by=refund.decided_by,
+                        decision_reason_code=refund.decision_reason_code,
+                    )
                 )
-            )
+                session.add(
+                    AuditLog(
+                        audit_id=uuid4(),
+                        actor_id=None,
+                        actor_type="CUSTOMER",
+                        action="REFUND_REQUESTED",
+                        entity_type="REFUND_REQUEST",
+                        entity_id=refund.refund_id,
+                        reason=refund.reason,
+                        after_state={
+                            "payment_id": str(refund.payment_id),
+                            "status": refund.status.value,
+                        },
+                    )
+                )
+            else:
+                if existing.status != RefundStatus.PENDING.value:
+                    raise RefundNotAllowed("this refund request was already decided")
+                before_status = existing.status
+                existing.status = refund.status.value
+                existing.decided_at = refund.decided_at
+                existing.decided_by = refund.decided_by
+                existing.decision_reason_code = refund.decision_reason_code
+
+                actor_id = None
+                if refund.decided_by is not None:
+                    user_exists = session.execute(
+                        select(User.user_id).where(User.user_id == refund.decided_by)
+                    ).scalar_one_or_none()
+                    if user_exists is not None:
+                        actor_id = refund.decided_by
+
+                session.add(
+                    AuditLog(
+                        audit_id=uuid4(),
+                        actor_id=actor_id,
+                        actor_type="SUPPORT",
+                        action=f"REFUND_{refund.status.value}",
+                        entity_type="REFUND_REQUEST",
+                        entity_id=refund.refund_id,
+                        reason=refund.decision_reason_code or refund.reason,
+                        before_state={"status": before_status},
+                        after_state={
+                            "status": refund.status.value,
+                            "payment_id": str(refund.payment_id),
+                            "decided_by": (
+                                str(refund.decided_by)
+                                if refund.decided_by is not None
+                                else None
+                            ),
+                        },
+                    )
+                )
             session.commit()

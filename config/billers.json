@@ -1,0 +1,24 @@
+{
+  "timeout_seconds": 10.0,
+  "callback_base_url": "http://localhost:8000",
+  "billers": {
+    "ELECTROCO": {
+      "adapter_key": "electroco",
+      "base_url": "http://localhost:8101",
+      "api_version": "v2",
+      "signing_secret": "paylink-electroco-v2-secret",
+      "supports_inquiry": true
+    },
+    "AQUACO": {
+      "adapter_key": "aquaco",
+      "base_url": "http://localhost:8102/soap",
+      "supports_inquiry": true
+    },
+    "TOPUPNET": {
+      "adapter_key": "topupnet",
+      "base_url": "http://localhost:8103",
+      "callback_path": "/api/v1/payments/callbacks/TOPUPNET",
+      "supports_inquiry": false
+    }
+  }
+}

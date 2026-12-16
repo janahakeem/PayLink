@@ -23,8 +23,17 @@ class PaymentInProgress(Exception):
 
 class BillerOutcome(str, Enum):
     CONFIRMED = "confirmed"
+    ACCEPTED = "accepted"
     REFUSED = "refused"
     TIMEOUT = "timeout"
+
+
+@dataclass(frozen=True)
+class BillerCallResult:
+    """Outcome and optional biller reason/code returned by a biller adapter."""
+
+    outcome: BillerOutcome
+    reason: str = ""
 
 
 class FinalOutcome(str, Enum):
@@ -58,6 +67,8 @@ class PaymentRequest:
     fee: Decimal
     idempotency_key: str
     agent_id: UUID | None = None
+    biller_code: str = ""
+    service_id: UUID | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.wallet_id, UUID):
@@ -79,6 +90,7 @@ class PaymentResult:
     payment_id: UUID
     status: PaymentStatus
     replayed: bool = False
+    reason: str = ""
 
 
 @dataclass
@@ -86,6 +98,7 @@ class PaymentRecord:
     payment_id: UUID
     fingerprint: tuple
     status: PaymentStatus
+    service_id: UUID | None = None
 
 
 @dataclass(frozen=True)
@@ -99,6 +112,8 @@ class UnknownItem:
     retry_count: int
     agent_id: UUID | None = None
     customer_id: UUID | None = None
+    biller_code: str = ""
+    bill_reference: str = ""
 
 
 class WalletPort(Protocol):
