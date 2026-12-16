@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 
+from app.accounts_wallet.models import Wallet
 from app.payments.domain.lifecycle import PaymentStatus
 from app.payments.domain.ports import PaymentRecord, PaymentRequest, UnknownItem
 from app.payments.models import Payment, PaymentStateChange
@@ -92,9 +93,10 @@ class SqlIdempotencyStore:
         with self._session_factory() as session:
             rows = (
                 session.execute(
-                    select(Payment).where(Payment.status == PaymentStatus.UNKNOWN.value)
+                    select(Payment, Wallet.user_id)
+                    .outerjoin(Wallet, Payment.wallet_id == Wallet.wallet_id)
+                    .where(Payment.status == PaymentStatus.UNKNOWN.value)
                 )
-                .scalars()
                 .all()
             )
             return [
@@ -102,12 +104,13 @@ class SqlIdempotencyStore:
                     payment_id=row.payment_id,
                     payment_ref=f"PAY-{row.payment_id}",
                     wallet_id=row.wallet_id,
+                    customer_id=user_id,
                     amount=row.amount,
                     fee=row.service_fee,
                     unknown_since=row.unknown_since,
                     retry_count=row.retry_count,
                 )
-                for row in rows
+                for row, user_id in rows
             ]
 
     def save_retry(self, payment_id: UUID, retry_count: int) -> None:
