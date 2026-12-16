@@ -37,28 +37,6 @@ services:
       timeout: 5s
       retries: 5
 
-  electroco-mock:
-    build:
-      context: .
-      dockerfile: mocks/electroco/Dockerfile
-    container_name: paylink-electroco-mock
-    ports:
-      - "${ELECTROCO_MOCK_PORT:-8101}:8000"
-    environment:
-      ELECTROCO_BILL_AMOUNT: ${ELECTROCO_BILL_AMOUNT:-350.00}
-      ELECTROCO_FAILURE_MODE: ${ELECTROCO_FAILURE_MODE:-none}
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "python",
-          "-c",
-          "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)",
-        ]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
   notifications-worker:
     build: .
     container_name: paylink-notifications-worker
