@@ -62,6 +62,11 @@ class FakeWallet:
         self, wallet_id: UUID, amount: Decimal, reason: str, reference: str
     ) -> None:
         with self._lock:
+            if any(
+                w == wallet_id and r == reason and ref == reference
+                for w, _, r, ref in self.credits
+            ):
+                return
             self.available += amount
             self.credits.append((wallet_id, amount, reason, reference))
 
@@ -115,6 +120,7 @@ class FakeIdempotencyStore:
         self._by_id: dict[UUID, PaymentRecord] = {}
         self._unknown_since: dict[UUID, datetime] = {}
         self._retries: dict[UUID, int] = {}
+        self._agents: dict[UUID, UUID | None] = {}
         self._lock = Lock()
 
     def get_or_reserve(
@@ -129,6 +135,7 @@ class FakeIdempotencyStore:
             )
             self._by_key[key] = record
             self._by_id[payment_id] = record
+            self._agents[payment_id] = request.agent_id
             return True, record
 
     def save_status(self, payment_id: UUID, status: PaymentStatus) -> None:
@@ -156,6 +163,7 @@ class FakeIdempotencyStore:
                             fee=fee,
                             unknown_since=self._unknown_since[payment_id],
                             retry_count=self._retries[payment_id],
+                            agent_id=self._agents.get(payment_id),
                         )
                     )
             return items

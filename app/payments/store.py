@@ -106,6 +106,7 @@ class SqlIdempotencyStore:
                     fee=row.service_fee,
                     unknown_since=row.unknown_since,
                     retry_count=row.retry_count,
+                    agent_id=row.agent_id,
                 )
                 for row in rows
             ]

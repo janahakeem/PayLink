@@ -59,15 +59,7 @@ def build_payment_service(
         fraud_checker=fraud_checker,
     )
 
-def require_admin(
-    x_actor_role: str | None = Header(default=None),
-    x_actor_id: str | None = Header(default=None),
-) -> UUID:
-    if (x_actor_role or "").upper() != "ADMIN":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only administrators can modify fee rules or promotions",
-        )
+def _parse_actor_uuid(x_actor_id: str | None) -> UUID:
     if x_actor_id is None or not x_actor_id.strip():
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -81,6 +73,19 @@ def require_admin(
             detail="X-Actor-Id must be a valid UUID",
         ) from exc
 
+
+def require_admin(
+    x_actor_role: str | None = Header(default=None),
+    x_actor_id: str | None = Header(default=None),
+) -> UUID:
+    if (x_actor_role or "").upper() != "ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only administrators can modify fee rules or promotions",
+        )
+    return _parse_actor_uuid(x_actor_id)
+
+
 def require_support(
     x_actor_role: str | None = Header(default=None),
     x_actor_id: str | None = Header(default=None),
@@ -90,15 +95,19 @@ def require_support(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only support employees can perform this action",
         )
-    if x_actor_id is None or not x_actor_id.strip():
+    return _parse_actor_uuid(x_actor_id)
+
+
+def optional_agent(
+    x_actor_role: str | None = Header(default=None),
+    x_actor_id: str | None = Header(default=None),
+) -> UUID | None:
+    role = (x_actor_role or "").strip().upper()
+    if not role or role == "CUSTOMER":
+        return None
+    if role != "AGENT":
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="X-Actor-Id header is required",
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only customers or agents can initiate bill payments",
         )
-    try:
-        return UUID(x_actor_id.strip())
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="X-Actor-Id must be a valid UUID",
-        ) from exc
+    return _parse_actor_uuid(x_actor_id)
