@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from app.accounts_wallet.models import AuditLog
 from app.fees.domain.factory import build_strategy
@@ -68,7 +68,7 @@ class SqlFeeConfigStore:
             "agent_commission_rate": "0.40",
         }
         for rule in rules:
-            config["billers"][rule.biller_code] = rule.rule_name
+            config["billers"][rule.biller_code.upper()] = rule.rule_name
             config[rule.rule_name] = _to_strategy_dict(
                 rule.fee_type,
                 rule.fee_value,
@@ -80,7 +80,7 @@ class SqlFeeConfigStore:
 
         if promo is not None:
             config["promotion"] = {
-                "biller": promo.biller_code,
+                "biller": promo.biller_code.upper(),
                 "start": promo.start_date.isoformat(),
                 "end": promo.end_date.isoformat(),
             }
@@ -93,7 +93,7 @@ class SqlFeeConfigStore:
         with self._session_factory() as session:
             return list(
                 session.execute(
-                    select(FeeRule).order_by(FeeRule.biller_code)
+                    select(FeeRule).order_by(func.upper(FeeRule.biller_code))
                 )
                 .scalars()
                 .all()
@@ -145,7 +145,7 @@ class SqlFeeConfigStore:
 
         with self._session_factory() as session:
             existing = session.execute(
-                select(FeeRule).where(FeeRule.biller_code == biller_code)
+                select(FeeRule).where(FeeRule.biller_code == biller_code.upper())
             ).scalar_one_or_none()
             before_state = None
             if existing is None:
@@ -153,7 +153,7 @@ class SqlFeeConfigStore:
                 session.add(
                     FeeRule(
                         fee_rule_id=rule_id,
-                        biller_code=biller_code,
+                        biller_code=biller_code.upper(),
                         rule_name=rule_name,
                         fee_type=fee_type,
                         fee_value=fee_value,
@@ -232,7 +232,7 @@ class SqlFeeConfigStore:
             session.add(
                 FeePromotion(
                     promotion_id=promo_id,
-                    biller_code=biller_code,
+                    biller_code=biller_code.upper(),
                     start_date=start_date,
                     end_date=end_date,
                     is_active=True,
@@ -249,7 +249,7 @@ class SqlFeeConfigStore:
                         reason=reason,
                         before_state=None,
                         after_state={
-                            "biller_code": biller_code,
+                            "biller_code": biller_code.upper(),
                             "start_date": start_date.isoformat(),
                             "end_date": end_date.isoformat(),
                         },
