@@ -37,6 +37,29 @@ services:
       timeout: 5s
       retries: 5
 
+  aquaco-mock:
+    build:
+      context: .
+      dockerfile: mocks/aquaco/Dockerfile
+    container_name: paylink-aquaco-mock
+    ports:
+      - "${AQUACO_MOCK_PORT:-8102}:8000"
+    environment:
+      AQUACO_BILL_AMOUNT: ${AQUACO_BILL_AMOUNT:-275.00}
+      AQUACO_DELAY_SECONDS: ${AQUACO_DELAY_SECONDS:-3}
+      AQUACO_FAILURE_MODE: ${AQUACO_FAILURE_MODE:-none}
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
   notifications-worker:
     build: .
     container_name: paylink-notifications-worker
