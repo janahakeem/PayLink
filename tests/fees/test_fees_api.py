@@ -134,7 +134,7 @@ def test_admin_can_update_fee_rule_and_audit_is_recorded(api_client):
     rules_resp = client.get("/api/v1/fees/rules")
     assert rules_resp.status_code == 200
     by_biller = {r["biller_code"]: r for r in rules_resp.json()["rules"]}
-    assert Decimal(by_biller["ElectroCo"]["fee_value"]) == Decimal("3.00")
+    assert Decimal(by_biller["ELECTROCO"]["fee_value"]) == Decimal("3.00")
 
     with factory() as session:
         audits = session.execute(select(AuditLog)).scalars().all()
@@ -217,7 +217,7 @@ def test_admin_endpoints_reject_missing_actor_id_without_saving_audit(api_client
 
     rules_resp = client.get("/api/v1/fees/rules")
     by_biller = {r["biller_code"]: r for r in rules_resp.json()["rules"]}
-    assert Decimal(by_biller["ElectroCo"]["fee_value"]) == Decimal("2.50")
+    assert Decimal(by_biller["ELECTROCO"]["fee_value"]) == Decimal("2.50")
     assert rules_resp.json()["active_promotion"] is None
 
     with factory() as session:

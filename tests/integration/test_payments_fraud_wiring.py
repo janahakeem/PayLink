@@ -1,9 +1,11 @@
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from app.common.db import reset_engine_cache
 from app.common.deps import build_payment_service
 from app.main import app
 from app.payments.deps import get_biller_port
@@ -11,7 +13,17 @@ from app.payments.domain.ports import BillerOutcome
 from tests.payments.fakes import FakeBiller
 
 
-def test_endpoint_refuses_a_payment_the_wallet_cannot_cover_and_holds_nothing(engine, make_wallet):
+@pytest.fixture(autouse=True)
+def _restore_engine_cache():
+    yield
+    reset_engine_cache()
+
+
+def test_endpoint_refuses_a_payment_the_wallet_cannot_cover_and_holds_nothing(
+    engine, make_wallet, monkeypatch
+):
+    monkeypatch.setenv("DATABASE_URL", engine.url.render_as_string(hide_password=False))
+    reset_engine_cache()
     wallet_id = make_wallet(available=Decimal("100.00"))
     app.dependency_overrides[get_biller_port] = lambda: FakeBiller(BillerOutcome.CONFIRMED)
     try:
@@ -38,6 +50,7 @@ def test_endpoint_refuses_a_payment_the_wallet_cannot_cover_and_holds_nothing(en
     assert holds == 0
 
 
-def test_the_payment_service_built_for_the_endpoint_has_fraud_checks_wired():
-    service = build_payment_service(FakeBiller(BillerOutcome.CONFIRMED))
+def test_the_payment_service_built_for_the_endpoint_has_fraud_checks_wired(engine):
+    reset_engine_cache()
+    service = build_payment_service(FakeBiller(BillerOutcome.CONFIRMED), engine=engine)
     assert service._fraud_checker is not None

@@ -43,10 +43,14 @@ def get_fraud_checker() -> FraudChecker:
 def build_payment_service(
     biller: BillerPort,
     clock: Callable[[], datetime] | None = None,
+    session_factory: sessionmaker | None = None,
+    engine=None,
 ) -> PaymentService:
-    store = SqlIdempotencyStore(get_session_factory())
-    wallet = get_wallet_port()
-    fraud_checker = get_fraud_checker()
+    factory = session_factory or get_session_factory()
+    db_engine = engine or get_engine()
+    store = SqlIdempotencyStore(factory)
+    wallet = WalletService(db_engine)
+    fraud_checker = SqlFraudCheckService(db_engine)
     return PaymentService(
         store=store,
         wallet=wallet,
@@ -54,7 +58,6 @@ def build_payment_service(
         clock=clock,
         fraud_checker=fraud_checker,
     )
-
 
 def require_admin(
     x_actor_role: str | None = Header(default=None),
@@ -64,6 +67,28 @@ def require_admin(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only administrators can modify fee rules or promotions",
+        )
+    if x_actor_id is None or not x_actor_id.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="X-Actor-Id header is required",
+        )
+    try:
+        return UUID(x_actor_id.strip())
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="X-Actor-Id must be a valid UUID",
+        ) from exc
+
+def require_support(
+    x_actor_role: str | None = Header(default=None),
+    x_actor_id: str | None = Header(default=None),
+) -> UUID:
+    if (x_actor_role or "").upper() != "SUPPORT":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only support employees can perform this action",
         )
     if x_actor_id is None or not x_actor_id.strip():
         raise HTTPException(

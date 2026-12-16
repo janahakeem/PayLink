@@ -1,12 +1,24 @@
 from datetime import datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.payments.domain.lifecycle import PaymentStatus
 from app.payments.domain.ports import PaymentRecord, PaymentRequest, UnknownItem
-from app.payments.models import Payment
+from app.payments.models import Payment, PaymentStateChange
+
+
+def _record_change(session, payment_id: UUID, from_status, to_status: str, reason: str) -> None:
+    session.add(
+        PaymentStateChange(
+            change_id=uuid4(),
+            payment_id=payment_id,
+            from_status=from_status,
+            to_status=to_status,
+            reason=reason,
+        )
+    )
 
 
 class SqlIdempotencyStore:
@@ -36,6 +48,7 @@ class SqlIdempotencyStore:
                 .returning(Payment.payment_id)
             ).scalar_one_or_none()
             if inserted is not None:
+                _record_change(session, payment_id, None, PaymentStatus.INITIATED.value, "PAYMENT_CREATED")
                 session.commit()
                 return True, PaymentRecord(
                     payment_id, request.fingerprint(), PaymentStatus.INITIATED
@@ -46,32 +59,33 @@ class SqlIdempotencyStore:
                     Payment.idempotency_key == request.idempotency_key,
                 )
             ).scalar_one()
-            fingerprint = (
-                row.wallet_id,
-                row.bill_reference,
-                row.amount,
-                row.service_fee,
-            )
+            fingerprint = (row.wallet_id, row.bill_reference, row.amount, row.service_fee)
             return False, PaymentRecord(
                 row.payment_id, fingerprint, PaymentStatus(row.status)
             )
 
-    def save_status(self, payment_id: UUID, status: PaymentStatus) -> None:
+    def save_status(self, payment_id: UUID, status: PaymentStatus, reason: str = "STATE_CHANGED") -> None:
         with self._session_factory() as session:
+            current = session.execute(
+                select(Payment.status).where(Payment.payment_id == payment_id).with_for_update()
+            ).scalar_one()
             session.execute(
-                update(Payment)
-                .where(Payment.payment_id == payment_id)
-                .values(status=status.value)
+                update(Payment).where(Payment.payment_id == payment_id).values(status=status.value)
             )
+            _record_change(session, payment_id, current, status.value, reason)
             session.commit()
 
     def mark_unknown(self, payment_id: UUID, at: datetime) -> None:
         with self._session_factory() as session:
+            current = session.execute(
+                select(Payment.status).where(Payment.payment_id == payment_id).with_for_update()
+            ).scalar_one()
             session.execute(
                 update(Payment)
                 .where(Payment.payment_id == payment_id)
                 .values(status=PaymentStatus.UNKNOWN.value, unknown_since=at)
             )
+            _record_change(session, payment_id, current, PaymentStatus.UNKNOWN.value, "BILLER_NO_ANSWER")
             session.commit()
 
     def list_unknown(self) -> list[UnknownItem]:

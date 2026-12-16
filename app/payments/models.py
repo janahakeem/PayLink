@@ -62,3 +62,47 @@ class Payment(Base):
             name="ck_payments_unknown_since",
         ),
     )
+class PaymentStateChange(Base):
+    __tablename__ = "payment_state_history"
+
+    change_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    payment_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("payments.payment_id"), index=True
+    )
+    from_status: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    to_status: Mapped[str] = mapped_column(String(30))
+    reason: Mapped[str] = mapped_column(String(60))
+    occurred_at: Mapped[datetime] = mapped_column(TS, server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint(
+            "to_status IN ('INITIATED','REJECTED','FUNDS_HELD','SENT_TO_BILLER',"
+            "'COMPLETED','FAILED','UNKNOWN','REFUNDED')",
+            name="ck_history_to_status",
+        ),
+    )
+
+
+class RefundRequestRow(Base):
+    __tablename__ = "refund_requests"
+
+    refund_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True)
+    payment_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("payments.payment_id"), unique=True
+    )
+    status: Mapped[str] = mapped_column(String(20))
+    reason: Mapped[str] = mapped_column(String(255))
+    requested_at: Mapped[datetime] = mapped_column(TS)
+    decided_at: Mapped[datetime | None] = mapped_column(TS, nullable=True)
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.user_id"), nullable=True
+    )
+    decision_reason_code: Mapped[str | None] = mapped_column(String(60), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('PENDING','APPROVED','REJECTED')", name="ck_refund_status"
+        ),
+    )
