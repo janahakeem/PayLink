@@ -43,7 +43,11 @@ def test_inquiry_uses_soap_fields_and_takes_two_to_four_seconds(monkeypatch):
 
 def test_payment_above_bill_amount_returns_aquaco_error_code(monkeypatch):
     monkeypatch.setenv("AQUACO_BILL_AMOUNT", "100.00")
-    monkeypatch.setattr("mocks.aquaco.app.time.sleep", lambda _: None)
+
+    async def no_delay(_: float) -> None:
+        return None
+
+    monkeypatch.setattr("mocks.aquaco.app.asyncio.sleep", no_delay)
 
     response = client.post(
         "/soap",
@@ -61,7 +65,11 @@ def test_payment_above_bill_amount_returns_aquaco_error_code(monkeypatch):
 
 def test_configured_payment_failure_returns_a_distinct_error_code(monkeypatch):
     monkeypatch.setenv("AQUACO_FAILURE_MODE", "payment")
-    monkeypatch.setattr("mocks.aquaco.app.time.sleep", lambda _: None)
+
+    async def no_delay(_: float) -> None:
+        return None
+
+    monkeypatch.setattr("mocks.aquaco.app.asyncio.sleep", no_delay)
 
     response = client.post(
         "/soap",
