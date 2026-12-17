@@ -458,28 +458,39 @@ def test_inflight_payment_completes_after_biller_is_disabled(api_env):
         "amount": "350.00",
     }
 
-    with ThreadPoolExecutor(max_workers=1) as executor:
-        payment_future = executor.submit(
-            client.post, "/api/v1/payments", json=payment_body, headers=headers
-        )
-        try:
-            assert biller_call_started.wait(timeout=5), (
-                "payment did not reach ElectroCo before the disable request"
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            payment_future = executor.submit(
+                client.post, "/api/v1/payments", json=payment_body, headers=headers
             )
-            disable_response = client.patch(
-                "/api/v1/billers/ELECTROCO/status",
-                json={"is_active": False, "reason": "BILLER_MAINTENANCE"},
-                headers={
-                    "X-Actor-Role": "ADMIN",
-                    "X-Actor-Id": str(admin_id),
-                },
-            )
-            assert disable_response.status_code == 200
-            assert disable_response.json()["status"] == "UNAVAILABLE"
-        finally:
-            allow_biller_response.set()
+            try:
+                assert biller_call_started.wait(timeout=5), (
+                    "payment did not reach ElectroCo before the disable request"
+                )
+                disable_response = client.patch(
+                    "/api/v1/billers/ELECTROCO/status",
+                    json={"is_active": False, "reason": "BILLER_MAINTENANCE"},
+                    headers={
+                        "X-Actor-Role": "ADMIN",
+                        "X-Actor-Id": str(admin_id),
+                    },
+                )
+                assert disable_response.status_code == 200
+                assert disable_response.json()["status"] == "UNAVAILABLE"
+            finally:
+                allow_biller_response.set()
 
-        payment_response = payment_future.result(timeout=15)
+            payment_response = payment_future.result(timeout=15)
+    finally:
+        reenable_response = client.patch(
+            "/api/v1/billers/ELECTROCO/status",
+            json={"is_active": True, "reason": "TEST_CLEANUP"},
+            headers={
+                "X-Actor-Role": "ADMIN",
+                "X-Actor-Id": str(admin_id),
+            },
+        )
+        assert reenable_response.status_code == 200
 
     assert payment_response.status_code == 201
     assert payment_response.json()["status"] == "COMPLETED"

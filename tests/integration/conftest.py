@@ -73,6 +73,19 @@ def make_wallet(engine):
 
 @pytest.fixture(autouse=True)
 def clean_payments(engine):
+    with engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE billers SET is_active = CASE WHEN code = 'NETCO' "
+                "THEN FALSE ELSE TRUE END"
+            )
+        )
+        conn.execute(
+            text(
+                "UPDATE biller_services SET is_active = CASE "
+                "WHEN code = 'BATCH_PAYMENT' THEN FALSE ELSE TRUE END"
+            )
+        )
     yield
     with engine.begin() as conn:
         conn.execute(
@@ -89,3 +102,15 @@ def clean_payments(engine):
             )
         )
         conn.execute(text("DELETE FROM users WHERE role <> 'SYSTEM'"))
+        conn.execute(
+            text(
+                "UPDATE billers SET is_active = CASE WHEN code = 'NETCO' "
+                "THEN FALSE ELSE TRUE END"
+            )
+        )
+        conn.execute(
+            text(
+                "UPDATE biller_services SET is_active = CASE "
+                "WHEN code = 'BATCH_PAYMENT' THEN FALSE ELSE TRUE END"
+            )
+        )
