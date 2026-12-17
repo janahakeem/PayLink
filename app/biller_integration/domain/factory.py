@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from typing import Any
 
@@ -12,6 +13,8 @@ from app.biller_integration.domain.ports import (
     BillerAdapter,
     UnknownBillerAdapterError,
 )
+
+logger = logging.getLogger(__name__)
 
 AdapterBuilder = Callable[[dict[str, Any], float, str], BillerAdapter]
 
@@ -65,18 +68,25 @@ class BillerAdapterFactory:
     def register(self, adapter_key: str, builder: AdapterBuilder) -> None:
         self._builders[adapter_key.strip().lower()] = builder
 
-    def build_all(self, config: dict[str, Any]) -> dict[str, BillerAdapter]:
+    def build_all(
+        self, config: dict[str, Any], *, allow_unavailable: bool = False
+    ) -> dict[str, BillerAdapter]:
         timeout = float(config.get("timeout_seconds", 10.0))
         callback_base_url = str(config.get("callback_base_url", "http://localhost:8000"))
         adapters: dict[str, BillerAdapter] = {}
         for biller_code, entry in config.get("billers", {}).items():
             key = str(entry["adapter_key"]).strip().lower()
-            builder = self._builders.get(key)
-            if builder is None:
-                raise UnknownBillerAdapterError(
-                    f"No adapter registered for key '{key}'"
+            try:
+                builder = self._builders.get(key)
+                if builder is None:
+                    raise UnknownBillerAdapterError(
+                        f"No adapter registered for key '{key}'"
+                    )
+                adapters[biller_code.strip().upper()] = builder(
+                    entry, timeout, callback_base_url
                 )
-            adapters[biller_code.strip().upper()] = builder(
-                entry, timeout, callback_base_url
-            )
+            except (ValueError, UnknownBillerAdapterError):
+                if not allow_unavailable:
+                    raise
+                logger.warning("Biller %s adapter configuration is unavailable", biller_code)
         return adapters

@@ -32,7 +32,7 @@ class RoutingBillerGateway:
     ) -> RoutingBillerGateway:
         resolved = config if config is not None else load_biller_config()
         resolved_factory = factory or BillerAdapterFactory()
-        return cls(resolved_factory.build_all(resolved))
+        return cls(resolved_factory.build_all(resolved, allow_unavailable=True))
 
     def _get(self, biller_code: str) -> BillerAdapter:
         key = biller_code.strip().upper()
@@ -55,11 +55,19 @@ class RoutingBillerGateway:
         bill_reference: str,
         amount: Decimal,
     ) -> BillerCallResult:
-        adapter = self._get(biller_code)
+        try:
+            adapter = self._get(biller_code)
+        except UnknownBillerAdapterError as exc:
+            # No external request was sent, so the hold can be released safely.
+            return BillerCallResult(BillerOutcome.REFUSED, str(exc))
         return adapter.pay(payment_ref, bill_reference, amount)
 
     def query_payment(self, biller_code: str, payment_ref: str) -> BillerCallResult:
-        adapter = self._get(biller_code)
+        try:
+            adapter = self._get(biller_code)
+        except UnknownBillerAdapterError as exc:
+            # A prior request may have succeeded before the adapter was removed.
+            return BillerCallResult(BillerOutcome.TIMEOUT, str(exc))
         return adapter.query(payment_ref)
 
     # BillerPort compatibility fallback (single-adapter or default routing)

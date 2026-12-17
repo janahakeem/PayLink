@@ -59,20 +59,25 @@ class TopUpNetAdapter:
             return BillerCallResult(BillerOutcome.TIMEOUT, "TOPUPNET_UNREACHABLE")
 
         if response.status_code >= 400:
-            return BillerCallResult(
-                BillerOutcome.REFUSED, self._extract_error(response)
-            )
+            reason = self._extract_error(response)
+            if response.status_code in {408, 429} or (
+                response.status_code >= 500 and not reason.startswith("TOPUPNET-1001:")
+            ):
+                return BillerCallResult(BillerOutcome.TIMEOUT, f"TOPUPNET-{response.status_code}")
+            return BillerCallResult(BillerOutcome.REFUSED, reason)
 
-        data = response.json()
-        status_val = str(data.get("status", "")).lower()
+        try:
+            data = response.json()
+            status_val = str(data.get("status", "")).lower()
+        except (ValueError, AttributeError):
+            return BillerCallResult(BillerOutcome.TIMEOUT, "TOPUPNET_BAD_RESPONSE")
         if status_val == "accepted":
             return BillerCallResult(BillerOutcome.ACCEPTED, "TOPUPNET_ACCEPTED")
         if status_val in {"confirmed", "success"}:
             return BillerCallResult(BillerOutcome.CONFIRMED)
-        return BillerCallResult(
-            BillerOutcome.REFUSED,
-            f"TOPUPNET_REFUSED: {status_val or 'rejected'}",
-        )
+        if status_val in {"failed", "refused", "rejected", "declined"}:
+            return BillerCallResult(BillerOutcome.REFUSED, f"TOPUPNET_REFUSED: {status_val}")
+        return BillerCallResult(BillerOutcome.TIMEOUT, "TOPUPNET_UNCONFIRMED")
 
     def query(self, payment_ref: str) -> BillerCallResult:
         url = f"{self._base_url}/api/v1/payments/{payment_ref}"
@@ -88,8 +93,11 @@ class TopUpNetAdapter:
         if response.status_code in {404, 405} or response.status_code >= 500:
             return BillerCallResult(BillerOutcome.TIMEOUT, "TOPUPNET_AWAITING_CALLBACK")
         if response.status_code >= 400:
-            return BillerCallResult(BillerOutcome.REFUSED, self._extract_error(response))
-        status_val = str(response.json().get("status", "")).lower()
+            return BillerCallResult(BillerOutcome.TIMEOUT, f"TOPUPNET_QUERY_{response.status_code}")
+        try:
+            status_val = str(response.json().get("status", "")).lower()
+        except (ValueError, AttributeError):
+            return BillerCallResult(BillerOutcome.TIMEOUT, "TOPUPNET_BAD_RESPONSE")
         if status_val in {"success", "confirmed"}:
             return BillerCallResult(BillerOutcome.CONFIRMED)
         if status_val in {"failed", "refused"}:
