@@ -13,6 +13,7 @@ from app.fees.domain.payout import CommissionPayoutService
 from app.payments.domain.callbacks import (
     BillerCallbackService,
     CallbackInput,
+    InvalidCallbackPayload,
     CallbackOutcome,
     CallbackPaymentRecord,
     UnauthenticatedCallback,
@@ -26,7 +27,7 @@ NOW = datetime(2026, 12, 16, 12, 0, tzinfo=CAIRO_TZ)
 
 class FakeCallbackStore:
     def __init__(self, record: CallbackPaymentRecord) -> None:
-        self.biller_id = uuid4()
+        self.biller_id = record.biller_id
         self.record = record
         self.seen_events: set[tuple[UUID, str]] = set()
         self.duplicate_logs: list[str] = []
@@ -189,3 +190,21 @@ def test_unauthenticated_callback_is_rejected_without_side_effects():
         )
     assert len(wallet.held) == 1
     assert notifier.sent == []
+
+def test_callback_from_different_biller_cannot_complete_payment():
+    from dataclasses import replace
+
+    service, store, wallet, notifier, payment_id = _setup()
+    store.record = replace(store.record, biller_id=uuid4())
+    with pytest.raises(InvalidCallbackPayload, match="biller"):
+        service.process(CallbackInput(
+            biller_code="TOPUPNET",
+            event_id="wrong-provider",
+            client_reference=f"PAY-{payment_id}",
+            status="success",
+            payload={},
+        ))
+    assert len(wallet.held) == 1
+    assert not wallet.captured
+    assert not store.resolutions
+    assert not notifier.sent
