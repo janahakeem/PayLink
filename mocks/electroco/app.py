@@ -59,6 +59,18 @@ async def _verify_signature(request: Request) -> bool:
     return hmac.compare_digest(signature, expected)
 
 
+async def _signed_json_payload(request: Request) -> dict[str, Any] | JSONResponse:
+    if not await _verify_signature(request):
+        return _error(401, "Invalid request signature")
+    try:
+        payload = await request.json()
+    except json.JSONDecodeError:
+        return _error(400, "Invalid JSON request")
+    if not isinstance(payload, dict):
+        return _error(422, "A JSON object is required")
+    return payload
+
+
 def _error(status_code: int, message: str) -> JSONResponse:
     return JSONResponse(status_code=status_code, content={"message": message})
 
@@ -70,15 +82,12 @@ def health() -> dict[str, str]:
 
 @app.post("/api/v2/inquiries")
 async def inquire(request: Request) -> JSONResponse:
-    if not await _verify_signature(request):
-        return _error(401, "Invalid request signature")
+    payload = await _signed_json_payload(request)
+    if isinstance(payload, JSONResponse):
+        return payload
     if _failure_mode() in {"inquiry", "all"}:
         return _error(503, "ElectroCo inquiry is unavailable")
-    try:
-        payload = await request.json()
-    except json.JSONDecodeError:
-        return _error(400, "Invalid JSON request")
-    if not isinstance(payload, dict) or not payload.get("subscriberMeter"):
+    if not payload.get("subscriberMeter"):
         return _error(422, "subscriberMeter is required")
     return JSONResponse(
         {
@@ -91,16 +100,11 @@ async def inquire(request: Request) -> JSONResponse:
 
 @app.post("/api/v2/payments")
 async def pay(request: Request) -> JSONResponse:
-    if not await _verify_signature(request):
-        return _error(401, "Invalid request signature")
+    payload = await _signed_json_payload(request)
+    if isinstance(payload, JSONResponse):
+        return payload
     if _failure_mode() in {"payment", "all"}:
         return _error(503, "ElectroCo payment is unavailable")
-    try:
-        payload = await request.json()
-    except json.JSONDecodeError:
-        return _error(400, "Invalid JSON request")
-    if not isinstance(payload, dict):
-        return _error(422, "A JSON object is required")
     transaction_ref = payload.get("transactionRef")
     subscriber_meter = payload.get("subscriberMeter")
     amount = payload.get("amountPiasters")
