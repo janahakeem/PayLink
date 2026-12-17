@@ -50,7 +50,7 @@ class CallbackInput:
 @dataclass(frozen=True)
 class CallbackPaymentRecord:
     payment_id: UUID
-    biller_id: UUID
+    biller_id: UUID | None
     wallet_id: UUID
     customer_id: UUID
     agent_id: UUID | None
@@ -151,20 +151,19 @@ class BillerCallbackService:
         if biller_id is None:
             raise CallbackPaymentNotFound(f"Unknown biller {data.biller_code}")
 
+        record = self._store.get_payment_for_update(payment_id)
+        if record is None:
+            raise CallbackPaymentNotFound(str(payment_id))
+        if record.biller_id != biller_id:
+            raise InvalidCallbackPayload("Callback biller does not match the payment biller")
+
         if self._store.has_event(biller_id, data.event_id):
             self._store.log_duplicate(
                 data.biller_code, biller_id, data.event_id, payment_id, data.payload
             )
-            record = self._store.get_payment_for_update(payment_id)
-            if record is None:
-                raise CallbackPaymentNotFound(str(payment_id))
             return CallbackResult(
                 CallbackOutcome.DUPLICATE_IGNORED, payment_id, record.status
             )
-
-        record = self._store.get_payment_for_update(payment_id)
-        if record is None:
-            raise CallbackPaymentNotFound(str(payment_id))
 
         if record.status in {
             PaymentStatus.COMPLETED,

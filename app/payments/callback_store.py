@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import func, select, update
 
 from app.accounts_wallet.models import AuditLog, Wallet
-from app.billers.models import Biller, BillerCallback
+from app.billers.models import Biller, BillerCallback, BillerService
 from app.payments.domain.callbacks import CallbackPaymentRecord
 from app.payments.domain.lifecycle import PaymentStatus
 from app.payments.models import Payment, PaymentStateChange
@@ -67,16 +67,17 @@ class SqlCallbackStore:
     def get_payment_for_update(self, payment_id: UUID) -> CallbackPaymentRecord | None:
         with self._session_factory() as session:
             row = session.execute(
-                select(Payment, Wallet.user_id)
+                select(Payment, Wallet.user_id, BillerService.biller_id)
                 .outerjoin(Wallet, Payment.wallet_id == Wallet.wallet_id)
+                .outerjoin(BillerService, Payment.service_id == BillerService.service_id)
                 .where(Payment.payment_id == payment_id)
             ).first()
             if row is None:
                 return None
-            payment, user_id = row
+            payment, user_id, biller_id = row
             return CallbackPaymentRecord(
                 payment_id=payment.payment_id,
-                biller_id=UUID(int=0),
+                biller_id=biller_id,
                 wallet_id=payment.wallet_id,
                 customer_id=user_id or payment.wallet_id,
                 agent_id=payment.agent_id,
