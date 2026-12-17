@@ -144,6 +144,16 @@ class BillerAdapterFactory:
 - **What was wrong/risky:** The initial AI answer returned generic `"refused"` strings without extracting AquaCo's `<AquaCoError><Code>` (breaking Hard Case #3's requirement for a clear SMS reason), and serialized TopUpNet's `topupAmount` as JSON `float` instead of a two-decimal string (`mocks/topupnet/app.py` rejects non-string/float inputs in `require_exact_decimal`).
 - **Fix applied:** Added `_extract_fault_reason()` in `AquaCoAdapter` (`f"{code}: {message}"`), formatted `topupAmount` as `f"{amount:.2f}"` string in `TopUpNetAdapter`, and isolated v1 vs. v2 piaster/HMAC signing exclusively inside `ElectroCoAdapter`.
 
+### ElectroCo v2 Change Request
+
+ElectroCo v2 protocol behavior is isolated in `ElectroCoAdapter` and the ElectroCo mock. Biller configuration loads the signing secret and the factory rejects v2 startup without it; AquaCo and TopUpNet adapters keep their existing contracts.
+
+- **Request and response fields:** Inquiries use `subscriberMeter` and read integer `billAmountPiasters`. Payments use `transactionRef`, `subscriberMeter`, and integer `amountPiasters`; the adapter converts between piasters and EGP with `Decimal` arithmetic.
+- **Request signing:** Every v2 request, including status queries, includes `X-ElectroCo-Timestamp` and `X-ElectroCo-Signature`. The signature is the lowercase HMAC-SHA256 hex digest of `timestamp + "." + raw_request_body`, keyed by the secret.
+- **Secret configuration:** `ELECTROCO_SIGNING_SECRET` is read from the environment, is not stored in checked-in JSON, and is required when the v2 adapter is constructed. The mock verifies the signature.
+- **Compatibility and timeout:** The adapter retains the v1 request shape when configured for v1. Requests use the configured biller timeout (10 seconds by default).
+- **Verification evidence:** `tests/biller_integration/test_adapters.py` checks piaster conversion, exact v2 fields, signature headers, environment-only secret loading, missing-secret failure, timeout behavior, and the v1 request shape. `tests/mocks/test_electroco.py` covers mock signature rejection and failure-mode handling.
+
 ### Final Code (`app/biller_integration/adapters/aquaco.py` & `electroco.py`)
 ```python
 class AquaCoAdapter:
