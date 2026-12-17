@@ -11,7 +11,7 @@ from sqlalchemy.engine import Engine
 from app.accounts_wallet.domain.accounts import AccountService
 from app.accounts_wallet.domain.service import WalletService
 from app.common.db import get_engine
-from app.common.errors import WalletError
+from app.common.errors import WalletError, WalletNotFound
 
 router = APIRouter(prefix="/api/v1/accounts", tags=["Accounts & Wallets"])
 
@@ -69,7 +69,8 @@ def _optional_actor(
 
 
 def _wallet_error(exc: WalletError) -> HTTPException:
-    return HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+    code = status.HTTP_404_NOT_FOUND if isinstance(exc, WalletNotFound) else status.HTTP_400_BAD_REQUEST
+    return HTTPException(status_code=code, detail=str(exc))
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
@@ -125,7 +126,7 @@ def unblock(user_id: UUID, body: ReasonRequest,
     return {"user_id": str(user_id), "account_status": account_status}
 
 
-@router.get("/wallets/{wallet_id}/balance")
+@router.get("/wallets/{wallet_id}/balance", responses={404: {"description": "Wallet not found"}})
 def balance(wallet_id: UUID, engine: Engine = Depends(get_engine)) -> dict:
     try:
         result = WalletService(engine).get_balance(wallet_id)
@@ -134,9 +135,12 @@ def balance(wallet_id: UUID, engine: Engine = Depends(get_engine)) -> dict:
     return {key: str(value) for key, value in result.items()}
 
 
-@router.get("/wallets/{wallet_id}/transactions")
+@router.get("/wallets/{wallet_id}/transactions", responses={404: {"description": "Wallet not found"}})
 def transactions(wallet_id: UUID, engine: Engine = Depends(get_engine)) -> dict:
-    rows = WalletService(engine).get_transactions(wallet_id)
+    try:
+        rows = WalletService(engine).get_transactions(wallet_id)
+    except WalletError as exc:
+        raise _wallet_error(exc) from exc
     return {"transactions": [
         {"entry_type": row["entry_type"], "balance_type": row["balance_type"],
          "amount": str(row["amount"]), "reference": row["reference"],

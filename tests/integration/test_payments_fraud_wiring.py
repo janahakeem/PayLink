@@ -25,13 +25,17 @@ def test_endpoint_refuses_a_payment_the_wallet_cannot_cover_and_holds_nothing(
     monkeypatch.setenv("DATABASE_URL", engine.url.render_as_string(hide_password=False))
     reset_engine_cache()
     wallet_id = make_wallet(available=Decimal("100.00"))
+    with engine.connect() as conn:
+        customer_id = conn.execute(
+            text("SELECT user_id FROM wallets WHERE wallet_id = :w"), {"w": wallet_id}
+        ).scalar_one()
     app.dependency_overrides[get_biller_port] = lambda: FakeBiller(BillerOutcome.CONFIRMED)
     try:
         response = TestClient(app).post(
             "/api/v1/payments",
             json={
                 "wallet_id": str(wallet_id),
-                "customer_id": str(uuid4()),
+                "customer_id": str(customer_id),
                 "biller_code": "ELECTROCO",
                 "bill_reference": "METER-1",
                 "amount": "350.00",

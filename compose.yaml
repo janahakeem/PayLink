@@ -19,6 +19,8 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-paylink}:${POSTGRES_PASSWORD:-paylink_dev}@db:5432/${POSTGRES_DB:-paylink}
       RABBITMQ_URL: amqp://${RABBITMQ_DEFAULT_USER:-paylink}:${RABBITMQ_DEFAULT_PASS:-paylink_dev}@rabbitmq:5672/
       ELECTROCO_SIGNING_SECRET: ${ELECTROCO_SIGNING_SECRET:-}
+      TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:-}
+      BILLER_CALLBACK_SECRET: ${BILLER_CALLBACK_SECRET:-}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -96,6 +98,9 @@ services:
       TOPUPNET_CALLBACK_RESULT: ${TOPUPNET_CALLBACK_RESULT:-success}
       TOPUPNET_DUPLICATE_CALLBACK: ${TOPUPNET_DUPLICATE_CALLBACK:-false}
       TOPUPNET_FAILURE_MODE: ${TOPUPNET_FAILURE_MODE:-none}
+      TOPUPNET_CALLBACK_SECRET: ${TOPUPNET_CALLBACK_SECRET:-}
+      BILLER_CALLBACK_SECRET: ${BILLER_CALLBACK_SECRET:-}
+      TOPUPNET_TRUSTED_CALLBACK_URL: http://app:8000/api/v1/payments/callbacks/TOPUPNET
     healthcheck:
       test:
         [

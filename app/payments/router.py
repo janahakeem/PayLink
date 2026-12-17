@@ -8,10 +8,11 @@ import hmac
 import os
 from datetime import datetime
 from decimal import Decimal
+from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
@@ -60,12 +61,15 @@ _STATUS_MESSAGES = {
 }
 
 
+BillReference = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
 class PayBillBody(BaseModel):
     wallet_id: UUID | None = None
     customer_id: UUID
     biller_code: str = Field(min_length=1, max_length=60)
     service_code: str | None = Field(default=None, min_length=1, max_length=60)
-    bill_reference: str = Field(min_length=1, max_length=100)
+    bill_reference: BillReference
     amount: Decimal = Field(gt=Decimal("0"), max_digits=18, decimal_places=2)
 
     @field_validator("biller_code")
@@ -77,7 +81,7 @@ class PayBillBody(BaseModel):
 class BillInquiryBody(BaseModel):
     biller_code: str = Field(min_length=1, max_length=60)
     service_code: str | None = Field(default=None, min_length=1, max_length=60)
-    bill_reference: str = Field(min_length=1, max_length=100)
+    bill_reference: BillReference
     amount: Decimal | None = Field(
         default=None, gt=Decimal("0"), max_digits=18, decimal_places=2
     )
@@ -217,6 +221,25 @@ def _resolve_agent_wallet(session_factory: sessionmaker, agent_id: UUID) -> UUID
             detail="Agent wallet not found",
         )
     return row.wallet_id
+
+
+def _resolve_customer_wallet(
+    session_factory: sessionmaker, wallet_id: UUID, customer_id: UUID
+) -> UUID:
+    # Check the declared customer against the stored wallet owner.
+    # This is not authentication: the identity itself still comes from the request.
+    with session_factory() as session:
+        owner = session.execute(
+            select(Wallet.user_id).where(Wallet.wallet_id == wallet_id)
+        ).scalar_one_or_none()
+    if owner is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Wallet not found")
+    if owner != customer_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Wallet does not belong to the declared customer",
+        )
+    return wallet_id
 
 
 def _resolve_catalog_service(
@@ -359,7 +382,14 @@ def inquire_bill(
     )
 
 
-@router.post("", response_model=PaymentOut)
+@router.post(
+    "",
+    response_model=PaymentOut,
+    responses={
+        403: {"description": "Wallet does not belong to the declared customer or invalid agent"},
+        404: {"description": "Wallet or biller not found"},
+    },
+)
 def pay_bill(
     body: PayBillBody,
     response: Response,
@@ -387,7 +417,9 @@ def pay_bill(
     if agent_id is not None:
         paying_wallet_id = _resolve_agent_wallet(session_factory, agent_id)
     elif body.wallet_id is not None:
-        paying_wallet_id = body.wallet_id
+        paying_wallet_id = _resolve_customer_wallet(
+            session_factory, body.wallet_id, body.customer_id
+        )
     else:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,

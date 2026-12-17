@@ -24,7 +24,7 @@ from app.fees.domain.payout import CommissionPayoutService
 from app.fees.models import FeePromotion, FeeRule
 from app.fees.store import SqlFeeConfigStore
 from app.main import app
-from app.payments.deps import get_biller_port
+from app.payments.deps import get_biller_port, get_payment_notifier
 from app.payments.domain.idempotency import PaymentService
 from app.payments.domain.lifecycle import PaymentStatus
 from app.payments.domain.ports import (
@@ -38,7 +38,7 @@ from app.payments.models import Payment, PaymentStateChange
 from app.payments.store import SqlIdempotencyStore
 from app.reconciliation.domain.report import ResolutionInstruction
 from app.reconciliation.store import SqlUnknownPaymentResolver
-from tests.payments.fakes import FakeBiller, FakeIdempotencyStore, FakeWallet
+from tests.payments.fakes import FakeBiller, FakeIdempotencyStore, FakeNotifier, FakeWallet
 
 T0 = datetime(2026, 12, 10, 10, 0, 0, tzinfo=CAIRO_TZ)
 
@@ -187,6 +187,7 @@ def commission_api_env(monkeypatch):
     app.dependency_overrides[get_session_factory] = lambda: factory
     app.dependency_overrides[get_biller_port] = lambda: biller
     app.dependency_overrides[get_wallet_port] = lambda: wallet
+    app.dependency_overrides[get_payment_notifier] = FakeNotifier
 
     client = TestClient(app)
     yield (
@@ -548,3 +549,62 @@ def test_sql_store_list_unknown_supplies_agent_id(commission_api_env):
     assert len(items) == 1
     assert items[0].payment_id == payment_id
     assert items[0].agent_id == agent_id
+
+
+def test_customer_cannot_debit_a_wallet_owned_by_someone_else(commission_api_env):
+    client, _, wallet, _, _, agent_wallet_id, customer_id, _ = commission_api_env
+    response = client.post(
+        "/api/v1/payments",
+        json={
+            "wallet_id": str(agent_wallet_id),
+            "customer_id": str(customer_id),
+            "biller_code": "ElectroCo",
+            "bill_reference": "METER-201",
+            "amount": "350.00",
+        },
+        headers={"Idempotency-Key": "wallet-owner-mismatch"},
+    )
+    assert response.status_code == 403
+    assert wallet.hold_calls == []
+
+
+def test_payment_to_nonexistent_wallet_is_rejected_before_hold(commission_api_env):
+    client, _, wallet, _, _, _, customer_id, _ = commission_api_env
+    response = client.post(
+        "/api/v1/payments",
+        json={
+            "wallet_id": str(uuid4()),
+            "customer_id": str(customer_id),
+            "biller_code": "ElectroCo",
+            "bill_reference": "METER-201",
+            "amount": "350.00",
+        },
+        headers={"Idempotency-Key": "wallet-not-found"},
+    )
+    assert response.status_code == 404
+    assert wallet.hold_calls == []
+
+
+def test_payment_rejects_whitespace_reference(commission_api_env):
+    client, _, wallet, _, _, _, customer_id, customer_wallet_id = commission_api_env
+    response = client.post(
+        "/api/v1/payments",
+        json={
+            "wallet_id": str(customer_wallet_id),
+            "customer_id": str(customer_id),
+            "biller_code": "ElectroCo",
+            "bill_reference": "   ",
+            "amount": "350.00",
+        },
+        headers={"Idempotency-Key": "empty-reference"},
+    )
+    assert response.status_code == 422
+    assert wallet.hold_calls == []
+
+def test_inquiry_rejects_whitespace_reference(commission_api_env):
+    client, *_ = commission_api_env
+    response = client.post(
+        "/api/v1/payments/inquiry",
+        json={"biller_code": "ElectroCo", "bill_reference": "   ", "amount": "350.00"},
+    )
+    assert response.status_code == 422

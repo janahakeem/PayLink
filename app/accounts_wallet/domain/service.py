@@ -5,7 +5,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from app.common.errors import HoldNotFound, InsufficientFunds, WalletError
+from app.common.errors import HoldNotFound, InsufficientFunds, WalletError, WalletNotFound
 from app.common.system_accounts import (
     BILLER_SETTLEMENT_WALLET_ID,
     FEE_INCOME_WALLET_ID,
@@ -46,14 +46,25 @@ class WalletService:
     def __init__(self, engine: Engine) -> None:
         self._engine = engine
 
+    @staticmethod
+    def _require_wallet(conn, wallet_id: UUID) -> None:
+        existing = conn.execute(
+            text("SELECT wallet_id FROM wallets WHERE wallet_id = :w"),
+            {"w": wallet_id},
+        ).scalar_one_or_none()
+        if existing is None:
+            raise WalletNotFound(f"wallet {wallet_id} not found")
+
     def get_balance(self, wallet_id: UUID) -> dict[str, Decimal]:
         """Return {'available': Decimal, 'held': Decimal}, computed from the ledger."""
         with self._engine.connect() as conn:
+            self._require_wallet(conn, wallet_id)
             return self._balance(conn, wallet_id)
 
     def get_transactions(self, wallet_id: UUID) -> list[dict]:
         """Return the wallet's ledger entries, oldest first (transaction history)."""
         with self._engine.connect() as conn:
+            self._require_wallet(conn, wallet_id)
             rows = conn.execute(
                 text(
                     "SELECT entry_type, balance_type, amount, reference, created_at "
