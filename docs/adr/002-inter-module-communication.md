@@ -9,7 +9,7 @@
 PayLink comprises 8 modules that collaborate across a bill payment's lifecycle:
 1. `Payment Processing` orchestrates `Biller Catalog`, `Fees & Commissions`, `Fraud Checks`, `Accounts & Wallet`, `Biller Integration`, and `Notifications`.
 2. `Reconciliation` reads payment snapshots and resolves `UNKNOWN` payments via `Accounts & Wallet` and `Fees & Commissions`.
-3. `Biller Integration` must handle synchronous REST/SOAP billers, asynchronous TopUpNet callbacks, and scheduled recovery retries (`1, 5, 15` minutes).
+3. `Biller Integration` must handle synchronous REST/SOAP billers and asynchronous TopUpNet callbacks. `Payment Processing` schedules business recovery retries (`1, 5, 15` minutes); `Biller Integration` owns the biller-specific protocol and transport behavior.
 
 We must decide how modules communicate synchronously vs. asynchronously while keeping dependencies clean and testable.
 
@@ -40,9 +40,14 @@ We adopt **Option B**:
 1. **Sync money & validation path** uses in-process `Protocol` ports (`app/payments/domain/ports.py`) wired via FastAPI dependencies (`app/common/deps.py`, `app/payments/deps.py`).
 2. **Async side effects** (`Notifications`, `Reconciliation`) use `DomainEvent` envelopes published through `EventPublisher` -> `RabbitMQEventBus` (`app/messaging/rabbitmq.py`).
 3. **Failure isolation:** Broker publication failures in `EventPublishingPaymentNotifier` are logged and swallowed so they never fail a payment whose money has already been captured or released.
+4. **Biller/payment boundary:**
+   - `Biller Integration` owns biller-specific protocols, configured request timeouts, transport retry mechanics, callback authentication, and parsing/normalization into a canonical result.
+   - `Payment Processing` owns business recovery scheduling, callback idempotency decisions, payment state transitions, and wallet effects. It receives canonical biller outcomes through a public port rather than depending on adapter internals.
+   - `Biller Catalog` owns durable callback receipt and duplicate-audit persistence, exposed through a public port. It records receipts but does not decide payment outcomes.
 
 ## Known Gap Recorded
 - Customer authentication is currently passed via `customer_id` in the request body and `X-Actor-Role` / `X-Actor-Id` headers (`app/common/deps.py`, `app/payments/router.py`) until a unified JWT/session authentication layer is adopted across all endpoints.
+- Callback receipt persistence does not yet follow the agreed boundary: `app/payments/callback_store.py` writes the `BillerCallback` model owned by `app/billers/models.py` directly. Aligning that implementation requires a Catalog-owned callback-receipt port; this ADR update does not change module code.
 
 ## Consequences
 - Domain unit tests run in milliseconds with in-memory fakes (`FakeWallet`, `FakeBiller`, `InMemoryEventBus`).
