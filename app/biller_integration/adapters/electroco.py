@@ -34,7 +34,7 @@ class ElectroCoAdapter:
         base_url: str,
         *,
         api_version: str = "v2",
-        signing_secret: str = "paylink-electroco-v2-secret",
+        signing_secret: str | None = None,
         timeout_seconds: float = 10.0,
         client: httpx.Client | None = None,
         timestamp_fn: Callable[[], int] | None = None,
@@ -43,7 +43,9 @@ class ElectroCoAdapter:
         self._api_version = api_version.lower()
         if self._api_version not in {"v1", "v2"}:
             raise ValueError(f"Unsupported ElectroCo API version: {api_version}")
-        self._signing_secret = signing_secret
+        if self._api_version == "v2" and not signing_secret:
+            raise ValueError("A signing secret is required for ElectroCo API v2")
+        self._signing_secret = signing_secret or ""
         self._timeout = timeout_seconds
         self._client = client
         self._timestamp_fn = timestamp_fn or (lambda: int(time.time()))

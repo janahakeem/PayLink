@@ -78,6 +78,21 @@ def test_electroco_signing_secret_is_not_stored_in_default_config(monkeypatch):
     assert "signing_secret" not in config["billers"]["ELECTROCO"]
 
 
+def test_electroco_signing_secret_is_loaded_from_environment(monkeypatch):
+    monkeypatch.setenv("ELECTROCO_SIGNING_SECRET", "env-test-secret")
+
+    config = load_biller_config()
+
+    assert config["billers"]["ELECTROCO"]["signing_secret"] == "env-test-secret"
+
+
+def test_electroco_v2_factory_requires_environment_secret(monkeypatch):
+    monkeypatch.delenv("ELECTROCO_SIGNING_SECRET", raising=False)
+
+    with pytest.raises(ValueError, match="ELECTROCO_SIGNING_SECRET is required"):
+        BillerAdapterFactory().build_all(load_biller_config())
+
+
 def test_electroco_v1_uses_pounds_without_signing():
     seen = {}
 
@@ -110,6 +125,7 @@ def test_electroco_timeout_returns_timeout_outcome():
     adapter = ElectroCoAdapter(
         "http://electroco.local",
         api_version="v2",
+        signing_secret="test-secret",
         client=httpx.Client(transport=httpx.MockTransport(slow_handler)),
     )
     result = adapter.pay("PAY-SLOW", "METER-1", Decimal("350.00"))

@@ -19,10 +19,14 @@ AdapterBuilder = Callable[[dict[str, Any], float, str], BillerAdapter]
 def _build_electroco(
     entry: dict[str, Any], timeout_seconds: float, _callback_base_url: str
 ) -> BillerAdapter:
+    api_version = entry.get("api_version", "v2")
+    signing_secret = entry.get("signing_secret")
+    if str(api_version).lower() == "v2" and not signing_secret:
+        raise ValueError("ELECTROCO_SIGNING_SECRET is required for ElectroCo API v2")
     return ElectroCoAdapter(
         base_url=entry["base_url"],
-        api_version=entry.get("api_version", "v2"),
-        signing_secret=entry.get("signing_secret", "paylink-electroco-v2-secret"),
+        api_version=api_version,
+        signing_secret=signing_secret,
         timeout_seconds=timeout_seconds,
     )
 

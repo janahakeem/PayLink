@@ -6,7 +6,6 @@
       "adapter_key": "electroco",
       "base_url": "http://localhost:8101",
       "api_version": "v2",
-      "signing_secret": "paylink-electroco-v2-secret",
       "supports_inquiry": true
     },
     "AQUACO": {
