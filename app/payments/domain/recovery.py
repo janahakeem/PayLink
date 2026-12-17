@@ -5,6 +5,7 @@ from datetime import datetime
 
 from app.payments.domain.lifecycle import PaymentStatus, transition
 from app.payments.domain.ports import (
+    BillerCallResult,
     BillerOutcome,
     BillerPort,
     CommissionPayoutPort,
@@ -14,7 +15,7 @@ from app.payments.domain.ports import (
     UnknownItem,
     WalletPort,
 )
-from app.payments.domain.retry_policy import next_retry_due
+from app.payments.domain.retry_policy import BILLER_TIMEOUT, next_retry_due
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,37 @@ class RecoveryService:
         self._commission_payout = commission_payout
         self._notifier = notifier
 
+    def _persist_transition(self, payment_id, next_status: PaymentStatus, reason: str) -> None:
+        if hasattr(self._store, "save_transition"):
+            self._store.save_transition(payment_id, next_status, reason)
+        else:
+            self._store.save_status(payment_id, next_status)
+
+    def _query_biller(self, item: UnknownItem) -> BillerCallResult:
+        try:
+            if item.biller_code and hasattr(self._biller, "query_payment"):
+                result = self._biller.query_payment(item.biller_code, item.payment_ref)
+                if isinstance(result, BillerCallResult):
+                    return result
+                return BillerCallResult(result)
+            outcome = self._biller.query(item.payment_ref)
+            if isinstance(outcome, BillerCallResult):
+                return outcome
+            return BillerCallResult(outcome)
+        except TimeoutError:
+            return BillerCallResult(BillerOutcome.TIMEOUT, "BILLER_TIMEOUT")
+
+    def expire_stale_sent_to_biller(self, now: datetime) -> int:
+        """Move SENT_TO_BILLER payments past the 10s timeout into UNKNOWN."""
+        if not hasattr(self._store, "list_stale_sent_to_biller"):
+            return 0
+        cutoff = now - BILLER_TIMEOUT
+        expired = 0
+        for payment_id in self._store.list_stale_sent_to_biller(cutoff):
+            self._store.mark_unknown(payment_id, now)
+            expired += 1
+        return expired
+
     def run_due(self, now: datetime) -> int:
         """Re-check every Unknown payment whose retry is due. Returns how many were checked."""
         checked = 0
@@ -42,10 +74,11 @@ class RecoveryService:
             if due is None or now < due:
                 continue
             checked += 1
-            answer = self._biller.query(item.payment_ref)
-            if answer is BillerOutcome.CONFIRMED:
+            result = self._query_biller(item)
+            if result.outcome is BillerOutcome.CONFIRMED:
+                next_status = transition(PaymentStatus.UNKNOWN, "biller_confirmed")
                 self._wallet.capture(item.payment_ref, item.amount, item.fee)
-                self._store.save_status(item.payment_id, PaymentStatus.COMPLETED)
+                self._persist_transition(item.payment_id, next_status, "BILLER_CONFIRMED")
                 if self._commission_payout is not None:
                     self._commission_payout.award_if_eligible(
                         agent_wallet_id=(
@@ -56,13 +89,16 @@ class RecoveryService:
                         fee=item.fee,
                     )
                 self._announce(item, FinalOutcome.COMPLETED, "")
-            elif answer is BillerOutcome.REFUSED:
-                status = transition(PaymentStatus.UNKNOWN, "biller_refused")
+            elif result.outcome is BillerOutcome.REFUSED:
+                failed = transition(PaymentStatus.UNKNOWN, "biller_refused")
+                self._persist_transition(item.payment_id, failed, "BILLER_REFUSED")
                 self._wallet.release_hold(item.payment_ref)
-                status = transition(status, "hold_released")
-                self._store.save_status(item.payment_id, status)
+                refunded = transition(failed, "hold_released")
+                self._persist_transition(item.payment_id, refunded, "HOLD_RELEASED")
                 self._announce(
-                    item, FinalOutcome.FAILED, "the biller did not accept the payment"
+                    item,
+                    FinalOutcome.FAILED,
+                    result.reason or "the biller did not accept the payment",
                 )
             else:
                 self._store.save_retry(item.payment_id, item.retry_count + 1)

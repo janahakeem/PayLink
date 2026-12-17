@@ -32,6 +32,7 @@ class PayBillCommand:
     idempotency_key: str
     paid_at: datetime
     agent_id: UUID | None = None
+    service_id: UUID | None = None
 
 
 class PayBillService:
@@ -58,6 +59,8 @@ class PayBillService:
                 fee=fee,
                 idempotency_key=cmd.idempotency_key,
                 agent_id=cmd.agent_id,
+                biller_code=cmd.biller,
+                service_id=cmd.service_id,
             )
         )
         if not result.replayed:
@@ -87,5 +90,5 @@ class PayBillService:
                 result.payment_id,
                 FinalOutcome.FAILED,
                 cmd.amount,
-                "the biller did not accept the payment",
+                result.reason or "the biller did not accept the payment",
             )

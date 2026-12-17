@@ -131,7 +131,10 @@ class FakeIdempotencyStore:
             if key in self._by_key:
                 return False, self._by_key[key]
             record = PaymentRecord(
-                payment_id, request.fingerprint(), PaymentStatus.INITIATED
+                payment_id,
+                request.fingerprint(),
+                PaymentStatus.INITIATED,
+                service_id=request.service_id,
             )
             self._by_key[key] = record
             self._by_id[payment_id] = record
