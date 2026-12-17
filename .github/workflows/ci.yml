@@ -75,12 +75,13 @@ jobs:
           docker compose build electroco-mock aquaco-mock topupnet-mock
 
   deploy:
-    
     if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-
     needs: [build-and-test, docker-build]
-    runs-on: self-hosted
-   
+    runs-on: [self-hosted, windows]
+    defaults:
+      run:
+        shell: cmd
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -89,17 +90,17 @@ jobs:
         run: docker compose up -d --build
 
       - name: Wait for /health to return 200
-        shell: bash
         run: |
-          for i in $(seq 1 30); do
-            status=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:8000/health || true)
-            if [ "$status" = "200" ]; then
-              echo "Health check passed (HTTP 200)"
-              exit 0
-            fi
-            echo "Attempt $i/30: /health returned $status, retrying in 2s..."
-            sleep 2
-          done
-          echo "Health check failed after 60 seconds"
-          docker compose logs --tail=50
-          exit 1
+          @echo off
+          for /L %%I in (1,1,30) do (
+            curl.exe --silent --max-time 2 --output NUL --write-out "%%{http_code}\n" http://localhost:8000/health | findstr /x /c:"200" >NUL
+            if not errorlevel 1 (
+              echo Health check passed - HTTP 200
+              exit /b 0
+            )
+            echo Attempt %%I/30: health check not ready
+            if %%I LSS 30 ping -n 3 127.0.0.1 >NUL
+          )
+          echo Health check failed after 30 attempts
+          call docker compose logs --tail=50
+          exit /b 1
