@@ -7,7 +7,7 @@ import hmac
 import json
 import time
 from collections.abc import Callable
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import httpx
@@ -100,12 +100,20 @@ class ElectroCoAdapter:
             raise BillerUnavailableError(
                 f"ElectroCo inquiry refused ({response.status_code}): {response.text}"
             )
-        data = response.json()
-        if self._api_version == "v2":
-            raw_piasters = data["billAmountPiasters"]
-            amount_due = from_piasters(int(raw_piasters))
-        else:
-            amount_due = Decimal(str(data["bill_amount"])).quantize(Decimal("0.01"))
+        try:
+            data = response.json()
+            if self._api_version == "v2":
+                raw_piasters = data["billAmountPiasters"]
+                if type(raw_piasters) is not int or raw_piasters < 0:
+                    raise ValueError("Expected nonnegative integer piasters")
+                amount_due = from_piasters(raw_piasters)
+            else:
+                amount_due = Decimal(str(data["bill_amount"]))
+                if not amount_due.is_finite() or amount_due < 0:
+                    raise ValueError("Invalid bill amount")
+                amount_due = amount_due.quantize(Decimal("0.01"))
+        except (ValueError, TypeError, KeyError, InvalidOperation) as exc:
+            raise BillerUnavailableError("Invalid ElectroCo inquiry response") from exc
         return InquiryResult(
             biller_code="ELECTROCO",
             bill_reference=bill_reference,
@@ -139,19 +147,30 @@ class ElectroCoAdapter:
             return BillerCallResult(BillerOutcome.TIMEOUT, "ELECTROCO_UNREACHABLE")
 
         if response.status_code >= 400:
+            reason = self._extract_error(response)
+            # The documented mock refusal is explicit; intermediary failures are ambiguous.
+            if response.status_code in {408, 429} or (
+                response.status_code >= 500 and reason != "ElectroCo payment is unavailable"
+            ):
+                return BillerCallResult(BillerOutcome.TIMEOUT, f"ELECTROCO-{response.status_code}")
             return BillerCallResult(
                 BillerOutcome.REFUSED,
-                f"ELECTROCO-{response.status_code}: {self._extract_error(response)}",
+                f"ELECTROCO-{response.status_code}: {reason}",
             )
 
-        data = response.json()
-        status_val = str(data.get("status", "")).lower()
+        try:
+            data = response.json()
+            status_val = str(data.get("status", "")).lower()
+        except (ValueError, AttributeError):
+            return BillerCallResult(BillerOutcome.TIMEOUT, "ELECTROCO_BAD_RESPONSE")
         if status_val in {"confirmed", "paid", "success"}:
             return BillerCallResult(BillerOutcome.CONFIRMED)
-        return BillerCallResult(
-            BillerOutcome.REFUSED,
-            f"ELECTROCO_REFUSED: {data.get('message', status_val)}",
-        )
+        if status_val in {"failed", "refused", "rejected", "declined"}:
+            return BillerCallResult(
+                BillerOutcome.REFUSED,
+                f"ELECTROCO_REFUSED: {data.get('message', status_val)}",
+            )
+        return BillerCallResult(BillerOutcome.TIMEOUT, "ELECTROCO_UNCONFIRMED")
 
     def query(self, payment_ref: str) -> BillerCallResult:
         path = (
@@ -164,16 +183,19 @@ class ElectroCoAdapter:
         except httpx.RequestError:
             return BillerCallResult(BillerOutcome.TIMEOUT, "ELECTROCO_QUERY_UNREACHABLE")
 
-        if response.status_code == 404:
+        if response.status_code == 404 and self._extract_error(response) == "Payment not found":
             return BillerCallResult(BillerOutcome.REFUSED, "ELECTROCO_NOT_FOUND")
         if response.status_code >= 500:
             return BillerCallResult(BillerOutcome.TIMEOUT, "ELECTROCO_QUERY_5XX")
         if response.status_code >= 400:
             return BillerCallResult(
-                BillerOutcome.REFUSED,
-                f"ELECTROCO-{response.status_code}: {self._extract_error(response)}",
+                BillerOutcome.TIMEOUT,
+                f"ELECTROCO_QUERY_{response.status_code}",
             )
-        status_val = str(response.json().get("status", "")).lower()
+        try:
+            status_val = str(response.json().get("status", "")).lower()
+        except (ValueError, AttributeError):
+            return BillerCallResult(BillerOutcome.TIMEOUT, "ELECTROCO_BAD_RESPONSE")
         if status_val in {"confirmed", "paid", "success"}:
             return BillerCallResult(BillerOutcome.CONFIRMED)
         if status_val in {"failed", "refused"}:
