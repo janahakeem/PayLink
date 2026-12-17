@@ -1,13 +1,18 @@
 """End-to-end PostgreSQL integration tests for Member 2 payment flows & hard cases."""
 
+import socket
+import threading
+import time
 from datetime import datetime, timedelta
 from decimal import Decimal
 from uuid import UUID, uuid4
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
+import uvicorn
 
 from app.accounts_wallet.domain.service import WalletService
 from app.biller_integration.adapters.aquaco import AquaCoAdapter
@@ -268,64 +273,124 @@ def test_hard_case_3_aquaco_refusal_releases_hold_with_clear_reason(api_env, mon
 def test_hard_case_6_topupnet_async_and_duplicate_callback_e2e(api_env, monkeypatch):
     engine, bus = api_env
     customer_id, wallet_id = _seed_user_wallet(engine)
+    callbacks = []
+    callbacks_received = threading.Event()
+    callbacks_lock = threading.Lock()
 
-    async def _noop(*args, **kwargs) -> None:
-        return None
+    async def post_callback_to_paylink(callback_url, payload):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://paylink.test",
+        ) as callback_client:
+            response = await callback_client.post(
+                urlsplit(callback_url).path, json=payload
+            )
+            response.raise_for_status()
+            with callbacks_lock:
+                callbacks.append(response.json())
+                if len(callbacks) == 2:
+                    callbacks_received.set()
 
-    monkeypatch.setattr("mocks.topupnet.app._post_callback", _noop)
+    monkeypatch.setattr(
+        "mocks.topupnet.app._post_callback", post_callback_to_paylink
+    )
     monkeypatch.setenv("TOPUPNET_FAILURE_MODE", "none")
-    monkeypatch.setenv("TOPUPNET_CALLBACK_DELAY_SECONDS", "0.01")
+    monkeypatch.setenv("TOPUPNET_CALLBACK_DELAY_SECONDS", "0.2")
+    monkeypatch.setenv("TOPUPNET_DUPLICATE_CALLBACK", "true")
+    monkeypatch.delenv("TOPUPNET_CALLBACK_SECRET", raising=False)
+    monkeypatch.delenv("BILLER_CALLBACK_SECRET", raising=False)
+
+    mock_socket = socket.socket()
+    mock_socket.bind(("127.0.0.1", 0))
+    mock_socket.listen()
+    mock_port = mock_socket.getsockname()[1]
+    mock_server = uvicorn.Server(
+        uvicorn.Config(topupnet_app, log_level="error", lifespan="off")
+    )
+    mock_thread = threading.Thread(
+        target=mock_server.run,
+        kwargs={"sockets": [mock_socket]},
+        daemon=True,
+    )
+    mock_thread.start()
+    server_deadline = time.monotonic() + 5
+    while not mock_server.started and time.monotonic() < server_deadline:
+        time.sleep(0.01)
+    if not mock_server.started:
+        mock_server.should_exit = True
+        mock_thread.join(timeout=5)
+        raise AssertionError("TopUpNet mock server did not start")
 
     gateway = RoutingBillerGateway(
         {
             "TOPUPNET": TopUpNetAdapter(
-                "http://topupnet",
+                f"http://127.0.0.1:{mock_port}",
                 callback_url="http://app:8000/api/v1/payments/callbacks/TOPUPNET",
-                client=TestClient(topupnet_app),
             )
         }
     )
     app.dependency_overrides[get_biller_port] = lambda: gateway
     client = TestClient(app)
 
-    resp = client.post(
-        "/api/v1/payments",
-        json={
-            "wallet_id": str(wallet_id),
-            "customer_id": str(customer_id),
-            "biller_code": "TOPUPNET",
-            "bill_reference": "01000000001",
-            "amount": "100.00",
-        },
-        headers={"Idempotency-Key": f"idem-hc6-{uuid4()}"},
-    )
+    try:
+        resp = client.post(
+            "/api/v1/payments",
+            json={
+                "wallet_id": str(wallet_id),
+                "customer_id": str(customer_id),
+                "biller_code": "TOPUPNET",
+                "bill_reference": "01000000001",
+                "amount": "100.00",
+            },
+            headers={"Idempotency-Key": f"idem-hc6-{uuid4()}"},
+        )
+        both_callbacks_received = callbacks_received.wait(timeout=5)
+    finally:
+        mock_server.should_exit = True
+        mock_thread.join(timeout=5)
+
+    assert not mock_thread.is_alive(), "TopUpNet mock server did not stop"
+    assert both_callbacks_received, "TopUpNet did not send both callbacks"
+
     assert resp.status_code == 201
-    assert resp.json()["status"] == "SENT_TO_BILLER"
+    assert resp.json()["status"] in {"SENT_TO_BILLER", "COMPLETED"}
     payment_id = resp.json()["payment_id"]
-    assert bus.published == []
-    assert WalletService(engine).get_balance(wallet_id) == {
-        "available": Decimal("1898.50"),
-        "held": Decimal("101.50"),
-    }
-
-    cb_payload = {
-        "clientReference": f"PAY-{payment_id}",
-        "eventId": f"evt-{uuid4()}",
-        "status": "success",
-    }
-    c1 = client.post("/api/v1/payments/callbacks/TOPUPNET", json=cb_payload)
-    c2 = client.post("/api/v1/payments/callbacks/TOPUPNET", json=cb_payload)
-
-    assert c1.status_code == 200
-    assert c1.json()["status"] == "PROCESSED"
-    assert c1.json()["payment_status"] == "COMPLETED"
-    assert c2.status_code == 200
-    assert c2.json()["status"] == "DUPLICATE_IGNORED"
+    assert [callback["status"] for callback in callbacks] == [
+        "PROCESSED",
+        "DUPLICATE_IGNORED",
+    ]
+    assert callbacks[0]["payment_id"] == callbacks[1]["payment_id"] == payment_id
     assert len(bus.published) == 1
     assert WalletService(engine).get_balance(wallet_id) == {
         "available": Decimal("1898.50"),
         "held": Decimal("0.00"),
     }
+    payment_ref = f"PAY-{payment_id}"
+    with engine.connect() as conn:
+        payment_status = conn.execute(
+            text("SELECT status FROM payments WHERE payment_id = :payment_id"),
+            {"payment_id": payment_id},
+        ).scalar_one()
+        customer_captures = conn.execute(
+            text(
+                "SELECT count(*) FROM ledger_entries "
+                "WHERE wallet_id = :wallet_id AND entry_type = 'CAPTURE' "
+                "AND reference = :payment_ref"
+            ),
+            {"wallet_id": wallet_id, "payment_ref": payment_ref},
+        ).scalar_one()
+        duplicate_logs = conn.execute(
+            text(
+                "SELECT count(*) FROM audit_logs WHERE entity_type = 'PAYMENT' "
+                "AND entity_id = :payment_id "
+                "AND action = 'CALLBACK_DUPLICATE_IGNORED'"
+            ),
+            {"payment_id": payment_id},
+        ).scalar_one()
+
+    assert payment_status == "COMPLETED"
+    assert customer_captures == 1
+    assert duplicate_logs == 1
 
 
 def test_disabled_biller_and_fr27_refund_audit_in_postgres(api_env):
