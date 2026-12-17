@@ -1,10 +1,14 @@
 """End-to-end PostgreSQL integration tests for Member 2 payment flows & hard cases."""
 
+
+from concurrent.futures import ThreadPoolExecutor
 import socket
 import threading
 import time
+
 from datetime import datetime, timedelta
 from decimal import Decimal
+from threading import Event
 from uuid import UUID, uuid4
 from urllib.parse import urlsplit
 
@@ -483,3 +487,81 @@ def test_disabled_biller_and_fr27_refund_audit_in_postgres(api_env):
         ("REFUND_REQUESTED", None, "wrong meter entered"),
         ("REFUND_APPROVED", support_id, "WRONG_METER_VERIFIED"),
     ]
+
+
+def test_inflight_payment_completes_after_biller_is_disabled(api_env):
+    engine, _ = api_env
+    customer_id, wallet_id = _seed_user_wallet(engine)
+    admin_id, _ = _seed_user_wallet(engine, role="ADMIN", available=Decimal("0"))
+    biller_call_started = Event()
+    allow_biller_response = Event()
+
+    def electroco_ok(request: httpx.Request) -> httpx.Response:
+        biller_call_started.set()
+        if not allow_biller_response.wait(timeout=10):
+            raise httpx.ReadTimeout("test did not release biller response", request=request)
+        return httpx.Response(200, json={"status": "CONFIRMED"})
+
+    gateway = RoutingBillerGateway(
+        {
+            "ELECTROCO": ElectroCoAdapter(
+                "http://electroco",
+                api_version="v2",
+                signing_secret="test-secret",
+                client=httpx.Client(transport=httpx.MockTransport(electroco_ok)),
+            )
+        }
+    )
+    app.dependency_overrides[get_biller_port] = lambda: gateway
+    client = TestClient(app)
+    headers = {
+        "Idempotency-Key": f"idem-disable-inflight-{uuid4()}",
+    }
+    payment_body = {
+        "wallet_id": str(wallet_id),
+        "customer_id": str(customer_id),
+        "biller_code": "ELECTROCO",
+        "bill_reference": "METER-IN-FLIGHT",
+        "amount": "350.00",
+    }
+
+    try:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            payment_future = executor.submit(
+                client.post, "/api/v1/payments", json=payment_body, headers=headers
+            )
+            try:
+                assert biller_call_started.wait(timeout=5), (
+                    "payment did not reach ElectroCo before the disable request"
+                )
+                disable_response = client.patch(
+                    "/api/v1/billers/ELECTROCO/status",
+                    json={"is_active": False, "reason": "BILLER_MAINTENANCE"},
+                    headers={
+                        "X-Actor-Role": "ADMIN",
+                        "X-Actor-Id": str(admin_id),
+                    },
+                )
+                assert disable_response.status_code == 200
+                assert disable_response.json()["status"] == "UNAVAILABLE"
+            finally:
+                allow_biller_response.set()
+
+            payment_response = payment_future.result(timeout=15)
+    finally:
+        reenable_response = client.patch(
+            "/api/v1/billers/ELECTROCO/status",
+            json={"is_active": True, "reason": "TEST_CLEANUP"},
+            headers={
+                "X-Actor-Role": "ADMIN",
+                "X-Actor-Id": str(admin_id),
+            },
+        )
+        assert reenable_response.status_code == 200
+
+    assert payment_response.status_code == 201
+    assert payment_response.json()["status"] == "COMPLETED"
+    assert WalletService(engine).get_balance(wallet_id) == {
+        "available": Decimal("1647.50"),
+        "held": Decimal("0.00"),
+    }
