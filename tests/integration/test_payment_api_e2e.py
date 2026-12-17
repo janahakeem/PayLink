@@ -565,3 +565,60 @@ def test_inflight_payment_completes_after_biller_is_disabled(api_env):
         "available": Decimal("1647.50"),
         "held": Decimal("0.00"),
     }
+
+def test_wrong_biller_callback_preserves_payment_and_funds(api_env, monkeypatch):
+    engine, bus = api_env
+    customer_id, wallet_id = _seed_user_wallet(engine)
+    monkeypatch.delenv("ELECTROCO_CALLBACK_SECRET", raising=False)
+    monkeypatch.delenv("TOPUPNET_CALLBACK_SECRET", raising=False)
+    monkeypatch.delenv("BILLER_CALLBACK_SECRET", raising=False)
+    with httpx.Client(
+        transport=httpx.MockTransport(
+            lambda request: httpx.Response(202, json={"status": "accepted"})
+        )
+    ) as biller_client:
+        gateway = RoutingBillerGateway({
+            "TOPUPNET": TopUpNetAdapter(
+                "http://topupnet",
+                callback_url="http://app:8000/api/v1/payments/callbacks/TOPUPNET",
+                client=biller_client,
+            )
+        })
+        app.dependency_overrides[get_biller_port] = lambda: gateway
+        client = TestClient(app)
+        result = client.post(
+            "/api/v1/payments",
+            json={
+                "wallet_id": str(wallet_id),
+                "customer_id": str(customer_id),
+                "biller_code": "TOPUPNET",
+                "bill_reference": "01000000001",
+                "amount": "100.00",
+            },
+            headers={"Idempotency-Key": f"wrong-biller-{uuid4()}"},
+        )
+        assert result.status_code == 201
+        assert result.json()["status"] == "SENT_TO_BILLER"
+
+        payment_id = result.json()["payment_id"]
+        body = {
+            "clientReference": f"PAY-{payment_id}",
+            "eventId": str(uuid4()),
+            "status": "success",
+        }
+        wrong = client.post("/api/v1/payments/callbacks/ELECTROCO", json=body)
+        assert wrong.status_code == 422
+        assert WalletService(engine).get_balance(wallet_id) == {
+            "available": Decimal("1898.50"),
+            "held": Decimal("101.50"),
+        }
+        assert not bus.published
+
+        correct = client.post("/api/v1/payments/callbacks/TOPUPNET", json=body)
+        assert correct.status_code == 200
+        assert correct.json()["payment_status"] == "COMPLETED"
+        assert WalletService(engine).get_balance(wallet_id) == {
+            "available": Decimal("1898.50"),
+            "held": Decimal("0.00"),
+        }
+        assert len(bus.published) == 1
