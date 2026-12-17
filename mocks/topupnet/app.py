@@ -67,9 +67,27 @@ def _duplicate_callback_enabled() -> bool:
     return value == "true"
 
 
+def _callback_secret() -> str | None:
+    return os.getenv("TOPUPNET_CALLBACK_SECRET") or os.getenv("BILLER_CALLBACK_SECRET")
+
+
+def _trusted_callback_url() -> str:
+    return str(HttpUrl(os.getenv(
+        "TOPUPNET_TRUSTED_CALLBACK_URL",
+        "http://localhost:8000/api/v1/payments/callbacks/TOPUPNET",
+    )))
+
+
 async def _post_callback(callback_url: str, payload: dict[str, str]) -> None:
+    secret = _callback_secret()
+    headers = {}
+    if secret:
+        # Never send the shared credential to an arbitrary request-supplied URL.
+        if callback_url != _trusted_callback_url():
+            raise RuntimeError("TopUpNet callback destination is not trusted")
+        headers["X-Callback-Secret"] = secret
     async with httpx.AsyncClient(timeout=10) as client:
-        response = await client.post(callback_url, json=payload)
+        response = await client.post(callback_url, json=payload, headers=headers)
         response.raise_for_status()
 
 
@@ -102,6 +120,12 @@ def pay(
                 "code": "TOPUPNET-1001",
                 "message": "TopUpNet could not accept the request",
             },
+        )
+
+    if _callback_secret() and str(body.callbackUrl) != _trusted_callback_url():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="TopUpNet callback destination is not trusted",
         )
 
     callback = {
