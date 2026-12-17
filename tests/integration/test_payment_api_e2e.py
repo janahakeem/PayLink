@@ -80,6 +80,7 @@ def test_hard_case_1_and_full_state_history_with_real_postgres(api_env, session_
             "ELECTROCO": ElectroCoAdapter(
                 "http://electroco",
                 api_version="v2",
+                signing_secret="test-secret",
                 client=httpx.Client(transport=httpx.MockTransport(electroco_handler)),
             )
         }
@@ -170,6 +171,7 @@ def test_hard_case_2_timeout_to_unknown_then_recovery_completes(api_env, session
             "ELECTROCO": ElectroCoAdapter(
                 "http://electroco",
                 api_version="v2",
+                signing_secret="test-secret",
                 client=httpx.Client(transport=httpx.MockTransport(slow_then_ok)),
             )
         }
@@ -339,6 +341,7 @@ def test_disabled_biller_and_fr27_refund_audit_in_postgres(api_env):
             "ELECTROCO": ElectroCoAdapter(
                 "http://electroco",
                 api_version="v2",
+                signing_secret="test-secret",
                 client=httpx.Client(transport=httpx.MockTransport(electroco_ok)),
             )
         }
