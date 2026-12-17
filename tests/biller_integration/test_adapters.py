@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from app.biller_integration.adapters.aquaco import AquaCoAdapter
 from app.biller_integration.adapters.electroco import ElectroCoAdapter
 from app.biller_integration.adapters.topupnet import TopUpNetAdapter
+from app.biller_integration.domain.config import load_biller_config
 from app.biller_integration.domain.factory import BillerAdapterFactory
 from app.biller_integration.domain.gateway import RoutingBillerGateway
 from app.biller_integration.domain.ports import BillerUnavailableError, InquiryResult
@@ -67,6 +68,14 @@ def test_electroco_v2_uses_piasters_and_signs_requests():
     ).hexdigest()
     assert seen["headers"]["x-electroco-timestamp"] == "1700000000"
     assert seen["headers"]["x-electroco-signature"] == expected_sig
+
+
+def test_electroco_signing_secret_is_not_stored_in_default_config(monkeypatch):
+    monkeypatch.delenv("ELECTROCO_SIGNING_SECRET", raising=False)
+
+    config = load_biller_config()
+
+    assert "signing_secret" not in config["billers"]["ELECTROCO"]
 
 
 def test_electroco_v1_uses_pounds_without_signing():
