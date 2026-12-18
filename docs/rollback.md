@@ -1,6 +1,6 @@
 # PayLink Rollback Guide
 
-Use either option below if a deployment on `main` fails or becomes unhealthy.
+Use this guide if a deployment on `main` fails or becomes unhealthy.
 
 ## Option 1: Roll Back to a Previous Git Tag
 
@@ -15,16 +15,6 @@ Use either option below if a deployment on `main` fails or becomes unhealthy.
    docker compose up -d --build
    ```
 
-## Option 2: Roll Back Using a Previous Docker Image
-
-If a previous `paylink-app:<sha>` image is already built on the host:
-
-```bash
-docker images paylink-app
-docker tag paylink-app:<previous-sha> paylink-app:latest
-docker compose up -d --no-build app
-```
-
 ## Verify Health After Rollback
 
 Confirm all containers are running and `/health` returns HTTP `200`:
@@ -33,3 +23,18 @@ Confirm all containers are running and `/health` returns HTTP `200`:
 docker compose ps
 curl -i http://localhost:8000/health
 ```
+
+## Return to Normal
+
+Checking out a tag or commit leaves you in a detached HEAD state. When the problem is fixed on `main`, go back:
+
+```
+git checkout main
+docker compose up -d --build
+```
+
+Then check `/health` again.
+
+## Database Note
+
+Rolling back the code does not undo database migrations. If the bad release added a migration, downgrade it before rolling back the code (for example `alembic downgrade -1`, if you use Alembic).
