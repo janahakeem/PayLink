@@ -20,7 +20,23 @@ This document collects and reviews the five core design patterns applied in PayL
 Section 2.5 defines 8 payment states (`INITIATED`, `REJECTED`, `FUNDS_HELD`, `SENT_TO_BILLER`, `COMPLETED`, `FAILED`, `UNKNOWN`, `REFUNDED`) and forbids all unlisted transitions—especially transitioning directly from `UNKNOWN` to `REFUNDED` or mutating final states (`COMPLETED`, `REJECTED`, `REFUNDED`). A flat lookup dictionary or large `if/elif` block mixes state rules with orchestration and scales poorly when inspecting per-state behavior.
 
 ### Code Before
-An early prototype represented transitions as a flat `(PaymentStatus, event) -> PaymentStatus` mapping inside `lifecycle.py`, where every transition rule was just a tuple entry and invalid events had no explicit state object boundary.
+TRANSITIONS = {
+    (PaymentStatus.INITIATED, "funds_ok"): PaymentStatus.FUNDS_HELD,
+    (PaymentStatus.INITIATED, "checks_failed"): PaymentStatus.REJECTED,
+    (PaymentStatus.FUNDS_HELD, "sent_to_biller"): PaymentStatus.SENT_TO_BILLER,
+    (PaymentStatus.SENT_TO_BILLER, "biller_confirmed"): PaymentStatus.COMPLETED,
+    (PaymentStatus.SENT_TO_BILLER, "biller_refused"): PaymentStatus.FAILED,
+    (PaymentStatus.SENT_TO_BILLER, "timeout"): PaymentStatus.UNKNOWN,
+    (PaymentStatus.UNKNOWN, "biller_confirmed"): PaymentStatus.COMPLETED,
+    (PaymentStatus.UNKNOWN, "biller_refused"): PaymentStatus.FAILED,
+    (PaymentStatus.FAILED, "hold_released"): PaymentStatus.REFUNDED,
+}
+
+def transition(current, event):
+    try:
+        return TRANSITIONS[(current, event)]
+    except KeyError:
+        raise ValueError(f"Invalid transition: {current} + {event}")
 
 ### AI Refactoring Prompt & Answer
 - **Prompt (Claude):** *"Refactor `app/payments/domain/lifecycle.py` to apply the GoF State pattern: one class per `PaymentStatus` (`InitiatedState`, `FundsHeldState`, `SentToBillerState`, `UnknownState`, `FailedState`, `CompletedState`, `RejectedState`, `RefundedState`), where the base `PaymentState` rejects every event with `InvalidTransition`, each concrete state overrides only its allowed transitions, and `transition(current, event)` delegates to `state_for(current)`."*
@@ -67,7 +83,19 @@ PayLink supports three distinct fee models in Section 2.6:
 Plus FR-24 requires admins to reconfigure fee types and values at runtime without redeploying.
 
 ### Code Before
-A monolithic `calculate_fee(biller, amount)` conditional with hardcoded `if biller == "ElectroCo": ... elif biller == "TopUpNet": ...` branches and inline math.
+def calculate_fee(biller: str, amount: float) -> float:
+    if biller == "ElectroCo" or biller == "AquaCo":
+        return 2.50
+    elif biller == "TopUpNet":
+        fee = amount * 0.015
+        if fee < 1.00:
+            fee = 1.00
+        return round(fee, 2)
+    elif biller == "NetCo":
+        if amount <= 200:
+            return 2.00
+        return 4.00
+    raise ValueError("Unknown biller")
 
 ### AI Refactoring Prompt & Answer
 - **Prompt:** *"Extract fee calculation in `app/fees/domain/` into the Strategy pattern with `FixedFeeStrategy`, `PercentageFeeStrategy`, and `TieredFeeStrategy`, using `Decimal` and `ROUND_HALF_UP` via `round_money()`, and keep promotion override logic separate in `FeeCalculator`."*
@@ -97,7 +125,39 @@ class PercentageFeeStrategy:
 Both fee rules (loaded from PostgreSQL `fee_rules` or `config/fees.json`) and biller integrations (`config/billers.json`) must instantiate concrete Strategy/Adapter objects dynamically from configuration without scattering `if fee_type == ...` or `if biller == ...` logic in callers (`PayBillService`, `PaymentService`, `SqlFeeConfigStore`). This is essential for FR-24 and Hard Case #8.
 
 ### Code Before
-Callers either constructed strategy/adapter instances directly or failed with a placeholder `503` in `app/payments/deps.py`.
+# Fees: callers chose and built the strategy themselves (before)
+def get_fee(rule, amount):
+    if rule.fee_type == "FIXED":
+        strategy = FixedFeeStrategy(rule.value)
+    elif rule.fee_type == "PERCENTAGE":
+        strategy = PercentageFeeStrategy(rule.value, rule.minimum_fee)
+    elif rule.fee_type == "TIERED":
+        strategy = TieredFeeStrategy(rule.tier_threshold, rule.low_fee, rule.high_fee)
+    else:
+        raise ValueError("Unknown fee type")
+    return strategy.calculate(amount)
+
+# Billers: adapters were created by hand in the caller (before)
+def build_gateway():
+    return RoutingBillerGateway({
+        "electroco": ElectroCoAdapter(base_url="http://electroco-mock:8101"),
+        "aquaco": AquaCoAdapter(base_url="http://aquaco-mock:8102"),
+        "topupnet": TopUpNetAdapter(base_url="http://topupnet-mock:8103"),
+    })
+
+"first AI draft (rejected)":
+
+class BillerAdapterFactory:
+    def build_all(self, config):
+        adapters = {}
+        for entry in config:
+            if entry["adapter_key"] == "electroco":
+                adapters["electroco"] = ElectroCoAdapter(entry)
+            elif entry["adapter_key"] == "aquaco":
+                adapters["aquaco"] = AquaCoAdapter(entry)
+            elif entry["adapter_key"] == "topupnet":
+                adapters["topupnet"] = TopUpNetAdapter(entry)
+        return adapters
 
 ### AI Refactoring Prompt & Answer
 - **Prompt:** *"Create a Factory (`BillerAdapterFactory`) in `app/biller_integration/domain/factory.py` that builds `ElectroCoAdapter`, `AquaCoAdapter`, and `TopUpNetAdapter` from `config/billers.json` keyed by `adapter_key`, and supports registering new adapter builders without modifying existing modules (Hard Case #8)."*
@@ -133,7 +193,28 @@ class BillerAdapterFactory:
 2. Payment Processing defines `PaymentNotifier` (`app/payments/domain/ports.py`), while Notifications consumes `DomainEvent` messages over RabbitMQ (`app/messaging/rabbitmq.py`) or `NotificationDispatcher`.
 
 ### Code Before
-`app/payments/deps.py` raised `HTTP 503 ("Biller integration is not available yet")`, and `PaymentService` had no way to talk to SOAP XML, signed piaster JSON, or async `202 accepted` billers.
+# app/payments/deps.py (before)
+from fastapi import HTTPException
+
+def get_biller_port():
+    raise HTTPException(
+        status_code=503,
+        detail="Biller integration is not available yet",
+    )
+
+# What PaymentService would have needed without adapters (before)
+def pay_bill(biller, ref, amount):
+    if biller == "electroco":
+        r = httpx.post(ELECTROCO_URL, json={"meter": ref, "amount": float(amount)})
+        ok = r.json()["status"] == "paid"
+    elif biller == "aquaco":
+        xml = f"<PayWaterBill><AccountNumber>{ref}</AccountNumber><PaymentAmount>{amount}</PaymentAmount></PayWaterBill>"
+        r = httpx.post(AQUACO_URL, content=xml)
+        ok = "<Success>" in r.text
+    elif biller == "topupnet":
+        r = httpx.post(TOPUPNET_URL, json={"phone": ref, "topupAmount": float(amount)})
+        ok = r.json()["status"] == "accepted"
+    return ok
 
 ### AI Refactoring Prompt & Answer
 - **Prompt:** *"Implement one Adapter per biller (`ElectroCoAdapter`, `AquaCoAdapter`, `TopUpNetAdapter`) conforming to `BillerAdapter` (`inquire`, `pay`, `query`), enforcing a 10-second `httpx` timeout and mapping timeouts to `BillerOutcome.TIMEOUT`, AquaCo SOAP faults to `BillerOutcome.REFUSED` with error code/message, and TopUpNet `202 accepted` to `BillerOutcome.ACCEPTED`."*
@@ -205,7 +286,22 @@ Before holding funds in a wallet, every payment must pass multiple independent c
 If an earlier rule rejects, subsequent rules (especially velocity counting/blocking) must not run.
 
 ### Code Before
-A single validation function mixing database queries with nested `if` checks, making it impossible to unit-test individual rules or verify short-circuiting.
+def check_payment(conn, user, amount, now):
+    if user.has_active_block(conn, now):
+        raise FraudRejection("ACCOUNT_BLOCKED")
+
+    if amount < Decimal("5.00") or amount > Decimal("10000.00"):
+        raise FraudRejection("AMOUNT_OUT_OF_RANGE")
+
+    spent_today = conn.execute(DAILY_TOTAL_SQL, {"user": user.id, "day": cairo_day(now)}).scalar()
+    limit = Decimal("30000") if user.level == "VERIFIED" else Decimal("5000")
+    if spent_today + amount > limit:
+        raise FraudRejection("DAILY_LIMIT_EXCEEDED")
+
+    recent = conn.execute(RECENT_COUNT_SQL, {"user": user.id, "since": now - timedelta(seconds=60)}).scalar()
+    if recent >= 5:
+        conn.execute(INSERT_VELOCITY_BLOCK_SQL, {"user": user.id, "until": now + timedelta(minutes=10)})
+        raise FraudRejection("VELOCITY_BLOCK")
 
 ### AI Refactoring Prompt & Answer
 - **Prompt:** *"Model the fraud checks in `app/fraud/domain/` as a short-circuiting Chain of Responsibility (`FraudRule` with `set_next`, `check`, `_verify(ctx)`) and wire `BlockedAccountRule -> AmountRangeRule -> DailyLimitRule -> VelocityRule` in `build_fraud_chain()`."*
