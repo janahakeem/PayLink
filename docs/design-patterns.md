@@ -1,6 +1,6 @@
 # PayLink Design Patterns Catalogue
 
-This document collects and reviews the five core design patterns applied in PayLink (plus the Observer/Pub-Sub pattern used for event-driven architecture evolution), mapping each pattern to its problem, before/after structure, AI refactoring prompt and critique, and repository location.
+This document collects and reviews the five core design patterns applied in PayLink, mapping each pattern to its problem, before/after structure, AI refactoring prompt and critique, and repository location.
 
 ## Pattern-to-Repository Mapping
 
@@ -11,7 +11,6 @@ This document collects and reviews the five core design patterns applied in PayL
 | 3 | **Factory** | Construct fee strategies from dynamic rules and construct protocol-specific biller adapters from configuration (`Hard Case #8`) | `app/fees/domain/factory.py`, `app/biller_integration/domain/factory.py`, `config/billers.json` |
 | 4 | **Adapter** | Hide incompatible external biller protocols (REST/JSON v1 & v2, SOAP/XML, Async REST) and notification/broker transports behind uniform ports | `app/biller_integration/adapters/`, `app/payments/adapters/notifier.py`, `app/messaging/rabbitmq.py` |
 | 5 | **Chain of Responsibility** | Run ordered, short-circuiting fraud validations (block -> amount -> daily limit -> velocity) before holding wallet funds | `app/fraud/domain/chain.py`, `app/fraud/domain/rules.py`, `app/fraud/domain/service.py` |
-| 6 *(bonus)* | **Observer / Event Bus** | Decouple completed/failed payment outcomes from async Notification and Reconciliation workers via `DomainEvent` pub/sub | `app/messaging/domain/events.py`, `app/notifications/domain/consumer.py`, `app/reconciliation/domain/events.py` |
 
 ---
 
@@ -171,6 +170,27 @@ class AquaCoAdapter:
             return BillerCallResult(BillerOutcome.REFUSED, f"{code}: {message}")
         ...
 ```
+```python
+def to_piasters(amount: Decimal) -> int:
+    return int((amount * PIASTERS_PER_EGP).to_integral_value())
+
+
+def from_piasters(piasters: int) -> Decimal:
+    return (Decimal(piasters) / PIASTERS_PER_EGP).quantize(Decimal("0.01"))
+```
+```python
+    def _sign_headers(self, body_bytes: bytes) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
+        if self._api_version == "v2":
+            ts = str(self._timestamp_fn())
+            message = f"{ts}.".encode("utf-8") + body_bytes
+            sig = hmac.new(
+                self._signing_secret.encode("utf-8"), message, hashlib.sha256
+            ).hexdigest()
+            headers["X-ElectroCo-Timestamp"] = ts
+            headers["X-ElectroCo-Signature"] = sig
+        return headers
+```
 
 ---
 
@@ -194,3 +214,43 @@ A single validation function mixing database queries with nested `if` checks, ma
 ### Critique of AI Answer
 - **What was wrong/risky:** An early draft ran the velocity block insert inside `engine.begin()` and raised `FraudRejection` immediately inside the `with` block—which caused SQLAlchemy to **roll back** the velocity `account_blocks` insert and `audit_logs` row!
 - **Fix applied:** Caught `FraudRejection` inside `engine.begin()`, persisted the velocity block and `audit_logs` entry, committed the transaction, and re-raised `rejection` outside the `with` block (`app/fraud/domain/service.py` lines 213-260).
+
+### Final Code (`app/fraud/domain/chain.py` & `service.py`)
+```python
+class FraudRule:
+    """One link in a short-circuiting Chain of Responsibility."""
+
+    def __init__(self) -> None:
+        self._next: FraudRule | None = None
+
+    def set_next(self, rule: "FraudRule") -> "FraudRule":
+        self._next = rule
+        return rule
+
+    def check(self, ctx: FraudContext) -> None:
+        self._verify(ctx)
+        if self._next is not None:
+            self._next.check(ctx)
+
+    def _verify(self, ctx: FraudContext) -> None:
+        raise NotImplementedError
+```
+```python
+def build_fraud_chain(limits: dict[str, Any] | None = None):
+    """Build the approved order: block -> amount -> daily -> velocity."""
+    resolved = limits if limits is not None else load_limits_config()
+    daily_limits = {
+        key: Decimal(str(value))
+        for key, value in resolved["daily_limit"].items()
+    }
+    single = resolved["single_payment"]
+    minimum = Decimal(str(single["min"]))
+    maximum = Decimal(str(single["max"]))
+
+    blocked = BlockedAccountRule()
+    amount = AmountRangeRule(minimum, maximum)
+    daily = DailyLimitRule(daily_limits)
+    velocity = VelocityRule()
+    blocked.set_next(amount).set_next(daily).set_next(velocity)
+    return blocked
+```
