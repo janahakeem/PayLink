@@ -110,16 +110,21 @@ class AquaCoAdapter:
 
         if response.status_code >= 400:
             code, message = _extract_fault_reason(response.text)
-            return BillerCallResult(BillerOutcome.REFUSED, f"{code}: {message}")
+            if code in {"AQUA-2001", "AQUA-3001", "AQUA-4001", "AQUA-4002", "AQUA-4003"}:
+                return BillerCallResult(BillerOutcome.REFUSED, f"{code}: {message}")
+            return BillerCallResult(BillerOutcome.TIMEOUT, f"{code}: {message}")
 
         try:
             fields = _extract_fields(response.text)
         except ElementTree.ParseError:
             return BillerCallResult(BillerOutcome.TIMEOUT, "AQUACO_BAD_XML")
 
-        if fields.get("PaymentStatus", "").upper() == "CONFIRMED":
+        payment_status = fields.get("PaymentStatus", "").upper()
+        if payment_status == "CONFIRMED":
             return BillerCallResult(BillerOutcome.CONFIRMED)
-        return BillerCallResult(BillerOutcome.REFUSED, "AQUA-5001: Payment not confirmed")
+        if payment_status in {"FAILED", "REFUSED", "REJECTED", "DECLINED"}:
+            return BillerCallResult(BillerOutcome.REFUSED, "AQUA-5001: Payment not confirmed")
+        return BillerCallResult(BillerOutcome.TIMEOUT, "AQUACO_UNCONFIRMED")
 
     def query(self, payment_ref: str) -> BillerCallResult:
         envelope = _build_soap_envelope(
@@ -134,9 +139,12 @@ class AquaCoAdapter:
             code, message = _extract_fault_reason(response.text)
             if code == "AQUA-4004":
                 return BillerCallResult(BillerOutcome.TIMEOUT, "AQUACO_QUERY_UNSUPPORTED")
-            return BillerCallResult(BillerOutcome.REFUSED, f"{code}: {message}")
+            return BillerCallResult(BillerOutcome.TIMEOUT, f"{code}: {message}")
 
-        fields = _extract_fields(response.text)
+        try:
+            fields = _extract_fields(response.text)
+        except ElementTree.ParseError:
+            return BillerCallResult(BillerOutcome.TIMEOUT, "AQUACO_BAD_XML")
         status_val = fields.get("PaymentStatus", "").upper()
         if status_val == "CONFIRMED":
             return BillerCallResult(BillerOutcome.CONFIRMED)

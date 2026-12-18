@@ -184,10 +184,27 @@ def payment_api_env(monkeypatch):
     engine.dispose()
 
 
+def _seed_customer_wallet(factory):
+    customer_id, wallet_id = uuid4(), uuid4()
+    with factory() as session:
+        session.add(
+            User(
+                user_id=customer_id,
+                full_name="Test Customer",
+                phone_number="01000000001",
+                national_id="29901010000001",
+                password_hash="hash",
+                role="CUSTOMER",
+            )
+        )
+        session.add(Wallet(wallet_id=wallet_id, user_id=customer_id))
+        session.commit()
+    return customer_id, wallet_id
+
+
 def test_post_payments_publishes_payment_finished_on_completion(payment_api_env):
-    client, _, bus, _ = payment_api_env
-    customer_id = uuid4()
-    wallet_id = uuid4()
+    client, factory, bus, _ = payment_api_env
+    customer_id, wallet_id = _seed_customer_wallet(factory)
 
     resp = client.post(
         "/api/v1/payments",
@@ -216,14 +233,14 @@ def test_post_payments_publishes_payment_finished_on_completion(payment_api_env)
 
 
 def test_post_payments_publishes_payment_failed_when_refused(payment_api_env):
-    client, _, bus, biller = payment_api_env
+    client, factory, bus, biller = payment_api_env
     biller.outcome = BillerOutcome.REFUSED
-    customer_id = uuid4()
+    customer_id, wallet_id = _seed_customer_wallet(factory)
 
     resp = client.post(
         "/api/v1/payments",
         json={
-            "wallet_id": str(uuid4()),
+            "wallet_id": str(wallet_id),
             "customer_id": str(customer_id),
             "biller_code": "ElectroCo",
             "bill_reference": "METER-101",
@@ -244,12 +261,13 @@ def test_post_payments_publishes_payment_failed_when_refused(payment_api_env):
 def test_post_payments_publish_error_never_fails_or_changes_status(payment_api_env):
     client, factory, _, _ = payment_api_env
     app.dependency_overrides[get_event_publisher] = lambda: FailingPublisher()
+    customer_id, wallet_id = _seed_customer_wallet(factory)
 
     resp = client.post(
         "/api/v1/payments",
         json={
-            "wallet_id": str(uuid4()),
-            "customer_id": str(uuid4()),
+            "wallet_id": str(wallet_id),
+            "customer_id": str(customer_id),
             "biller_code": "ElectroCo",
             "bill_reference": "METER-102",
             "amount": "350.00",
@@ -266,14 +284,15 @@ def test_post_payments_publish_error_never_fails_or_changes_status(payment_api_e
 
 
 def test_post_payments_unknown_does_not_publish_notification(payment_api_env):
-    client, _, bus, biller = payment_api_env
+    client, factory, bus, biller = payment_api_env
     biller.outcome = BillerOutcome.TIMEOUT
+    customer_id, wallet_id = _seed_customer_wallet(factory)
 
     resp = client.post(
         "/api/v1/payments",
         json={
-            "wallet_id": str(uuid4()),
-            "customer_id": str(uuid4()),
+            "wallet_id": str(wallet_id),
+            "customer_id": str(customer_id),
             "biller_code": "ElectroCo",
             "bill_reference": "METER-103",
             "amount": "350.00",
