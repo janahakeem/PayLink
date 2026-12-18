@@ -7,7 +7,7 @@ PayLink is a bill-payment and digital-wallet backend built with FastAPI, Postgre
 Run the full stack (API, PostgreSQL + migrations, RabbitMQ, and background workers) with two commands:
 
 ```bash
-git clone https://github.com/Kenzy0o0/PayLink.git
+git clone https://github.com/janahakeem/PayLink.git
 cd PayLink && docker compose up
 ```
 
