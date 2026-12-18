@@ -1,4 +1,4 @@
-@startuml PayBill
+@startuml Pay a Bill
 title PayLink - Pay a Bill
 
 actor Customer
